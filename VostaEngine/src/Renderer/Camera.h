@@ -15,8 +15,12 @@ namespace ve {
             , m_viewMatrix(1.0f)
             , m_position(0.0f)
             , m_rotation(0.0f)
-            , m_perspectiveFov(45.0f) {
+            , m_perspectiveFov(45.0f)
+            , m_left(left), m_right(right), m_bottom(bottom), m_top(top) {
 
+            // The ortho members must be valid before recalculateProjection() reads
+            // them: the ctor makes an ortho matrix, so the call below takes that
+            // branch (m_isPerspective is still false here).
             recalculateProjection();
         }
         void setAspectRatio(float aspectRatio) {
@@ -114,7 +118,10 @@ namespace ve {
 
         void setYawPitch(float yaw, float pitch) {
             m_yaw = yaw;
-            m_pitch = pitch;
+            // Same clamp as rotate(): at exactly +/-90 the front vector is
+            // vertical, cross(front, up) is zero and getRight() yields NaN. A
+            // restored sidecar could carry that angle.
+            m_pitch = glm::clamp(pitch, -89.0f, 89.0f);
             recalculateViewMatrix();
         }
 

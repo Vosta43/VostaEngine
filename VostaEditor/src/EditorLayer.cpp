@@ -15,6 +15,7 @@
 
 #include "Core/ResourceManager.h"
 #include "Core/AssetConfig.h"
+#include "Physics/SoftBodySystem.h"
 #include "Asset/AssetLibrary.h"
 #include "Asset/BuiltinReousrces.h"
 #include "Asset/Utils.h"
@@ -272,7 +273,7 @@ namespace ve {
                     ImGui::Image((void*)(intptr_t)m_sceneView.getColorAttachmentId(),
                         viewportSize, ImVec2(0, 1), ImVec2(1, 0));
 
-                    m_overlays.drawOverlays(m_sceneView, m_editorView.getScene(), m_selectedEntity,
+                    m_overlays.drawOverlays(m_sceneView, m_editorView.getScene(), m_selection.active,
                                             viewportPos, viewportSize, mouseInViewport,
                                             m_pie.isLive(), m_showTerrainBrush,
                                             m_terrainEditor, m_mouseViewportPos);
@@ -284,7 +285,7 @@ namespace ve {
 
         ImGui::End();
 
-        m_editorView.onGuiRender(m_selectedEntity);
+        m_editorView.onGuiRender(m_selection);
 
         m_assetEditors.onGuiRender();
         m_jsonEditor.onGuiRender();
@@ -581,7 +582,7 @@ namespace ve {
     {
         m_document.setCurrent(std::move(name), std::move(path));
         bindEditorView(std::move(scene));
-        m_selectedEntity = UINT32_MAX;
+        m_selection.clear();
         m_cameraStore.restore(m_sceneView, m_document.currentPath());
         m_dialogs.setContext(m_document.currentName(), m_document.project());
     }
@@ -621,7 +622,7 @@ namespace ve {
     }
 
     void EditorLayer::onEntitySelected(uint32_t entityID) {
-        m_selectedEntity = entityID;
+        m_selection.setSingle(entityID);
     }
 
     void EditorLayer::paintTerrain() {
@@ -677,14 +678,17 @@ namespace ve {
             viewConfig.pipelinePath = projectPipeline;
 
         // Seed the tiles with the camera the user is looking through, matching
-        // UE: Play starts at the editor view, and only a scene camera takes over.
+        // UE: Play starts at the editor view. The tiles also inherit which camera
+        // the editor was using -- a free camera keeps flying instead of being
+        // replaced by a CameraComponent.
         if (!m_pie.start(Application::get(), m_editorView.getScene(), modulePath, config, viewConfig,
-                         &m_sceneView.getCamera()))
+                         &m_sceneView.getCamera(), m_sceneView.getCameraSource(),
+                         m_sceneView.getSceneCameraEntity()))
             return;
 
         // Editor-only interaction points at the authored scene; the authored
         // view stays bound but is not drawn while the tiles are up.
-        m_selectedEntity = UINT32_MAX;
+        m_selection.clear();
         m_overlays.cancelPick();
         m_showTerrainBrush = false;
         m_terrainPainting = false;
@@ -698,7 +702,7 @@ namespace ve {
         m_pie.stop();
 
         m_editorView.setLocked(false);
-        m_selectedEntity = UINT32_MAX;
+        m_selection.clear();
     }
 
     void EditorLayer::renderPieViewport(float originX, float originY, float width, float height) {
@@ -717,6 +721,7 @@ namespace ve {
             return;
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
+        bool hoveredAny = false;
 
         for (size_t i = 0; i < count; ++i) {
             PieSession::World& world = m_pie.world(i);
@@ -736,8 +741,10 @@ namespace ve {
 
             // Hover hands the keyboard to a tile: one keystroke must reach one
             // world, never every client at once.
-            if (ImGui::IsItemHovered())
+            if (ImGui::IsItemHovered()) {
+                hoveredAny = true;
                 m_pie.setFocusedWorld(i);
+            }
 
             const bool focused = m_pie.focusedWorld() == i;
             const ImU32 frameColor = focused ? IM_COL32(255, 180, 60, 255) : IM_COL32(0, 0, 0, 110);
@@ -759,6 +766,10 @@ namespace ve {
                                   IM_COL32(205, 225, 255, 210), line);
             }
         }
+
+        // One frame behind (PIE ticks before the panel draws), matching how the
+        // editor view's own hover gate works.
+        m_pie.setViewportHovered(hoveredAny);
     }
 
     void EditorLayer::onUpdate() {
@@ -789,10 +800,15 @@ namespace ve {
         m_pie.update(DeltaTime::get().getDeltaTime());
 
         // While editing: particles preview on the authored scene. A live session
-        // ticks its own cloned scenes, so nothing advances twice.
+        // ticks its own cloned scenes, so nothing advances twice. The editor does
+        // not step physics, so lay down each soft body's rest pose here or the
+        // debug wireframe would have no lattice to draw.
         if (!m_pie.isLive()) {
-            if (Ref<Scene> scene = m_editorView.getScene())
+            if (Ref<Scene> scene = m_editorView.getScene()) {
                 scene->tickParticles(DeltaTime::get().getDeltaTime());
+                SoftBodySystem softBodies;
+                softBodies.buildRestPose(scene->getRegistry());
+            }
         }
 
         // The authored view renders only while editing; its camera and the

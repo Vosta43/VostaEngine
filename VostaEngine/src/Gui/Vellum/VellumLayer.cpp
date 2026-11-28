@@ -92,6 +92,10 @@ namespace ve::vellum {
         return font->at(pixelSize);
     }
 
+    GlyphAtlas& VellumLayer::glyphAtlas() {
+        return m_tree.renderer().glyphAtlas();
+    }
+
     TextureId VellumLayer::texture(const std::string& path, glm::vec2& sizeOut) {
         const auto found = m_textures.find(path);
         if (found != m_textures.end()) {

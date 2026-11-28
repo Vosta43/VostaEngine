@@ -26,7 +26,9 @@ namespace ve {
 		ctx.deltaTime = deltaTime;
 
 		// SceneRenderer is the one place scene data becomes draw commands.
+		m_collector->collectSoftBodyMeshes(ctx);
 		m_collector->collectAllMesh(ctx);
+		m_collector->collectWater(ctx);
 		m_collector->collectAllLight(ctx);
 		m_collector->collectAllSprites(ctx);
 		m_collector->collectAllParticles(ctx);

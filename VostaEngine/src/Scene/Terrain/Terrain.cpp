@@ -119,18 +119,6 @@ namespace ve {
 			return (size_t)layer * res * res + (size_t)z * res + x;
 		}
 
-		std::string terrainMeshPath(uint32_t entityId) {
-			return "__terrain/" + std::to_string(entityId);
-		}
-
-		void registerMesh(TerrainComponent& comp, uint32_t entityId, const Ref<StaticMesh>& mesh) {
-			auto& storage = ResourceManager::getStorage<StaticMesh>();
-			if (comp.generatedMeshHandle.isValid())
-				storage.remove(comp.generatedMeshHandle);
-			comp.generatedMeshHandle = storage.store(terrainMeshPath(entityId), mesh);
-			storage.pin(comp.generatedMeshHandle);
-		}
-
 		enum class TerrainSourceKind : uint32_t { Flat, HeightMap, Noise };
 
 		// Fields unused by a source stay zero, so e.g. noiseResolution never
@@ -245,10 +233,7 @@ namespace ve {
 		// Called when the height grid is replaced: the old weights would otherwise
 		// be stretched across a differently-sized world instead of being redrawn.
 		void invalidateWeightMap(Scene& scene, TerrainComponent& comp) {
-			if (comp.weightMapHandle.isValid()) {
-				ResourceManager::getStorage<Texture2DArray>().remove(comp.weightMapHandle);
-				comp.weightMapHandle = INVALID_ASSET_HANDLE;
-			}
+			comp.weightMap.reset();
 			if (auto data = findTerrainDataOf(scene))
 				data->erase(comp.tileCoord);
 			comp.bWeightsDirty = false;
@@ -273,15 +258,13 @@ namespace ve {
 			return entity.m_id;
 		}
 
-		// Its resources are keyed by entity id, so nothing else reclaims them; a
-		// destroyed tile would otherwise leave them alive in the manager.
+		// The mesh/weight map/material instance are component-owned, so destroying
+		// the entity releases them through its refs; only the painted data, keyed
+		// by tile coordinate in the scene, needs reclaiming here.
 		void destroyTile(Scene& scene, uint32_t id) {
 			const TerrainComponent& comp = scene.getComponent<TerrainComponent>(id);
 			if (auto data = findTerrainDataOf(scene))
 				data->erase(comp.tileCoord);
-			ResourceManager::getStorage<StaticMesh>().remove(comp.generatedMeshHandle);
-			ResourceManager::getStorage<Texture2DArray>().remove(comp.weightMapHandle);
-			ResourceManager::getStorage<Material>().remove(comp.materialInstanceHandle);
 			scene.destroyEntity(scene.getEntity(id));
 		}
 
@@ -302,54 +285,47 @@ namespace ve {
 			return res > 1 ? (float)(res - 1) * sys.tileSize : 0.0f;
 		}
 
-		// Build this tile's weight-array texture from the scene's terrain data.
-		// INVALID when there is no height field or no weights yet, which keeps the
-		// array lazily disengaged while unbaked.
-		AssetHandle ensureWeightMap(Scene& scene, TerrainComponent& comp, uint32_t entityId,
-			float tileSize) {
+		// Build this tile's weight-array texture from the scene's terrain data. False
+		// when there is no height field or no weights yet, which keeps the array
+		// lazily disengaged while unbaked.
+		bool ensureWeightMap(Scene& scene, TerrainComponent& comp, float tileSize) {
 
 			if (comp.heightRes <= 0 || tileSize <= 0.0f)
-				return INVALID_ASSET_HANDLE;
+				return false;
 
 			auto data = findTerrainDataOf(scene);
 			if (!data)
-				return INVALID_ASSET_HANDLE;
+				return false;
 
 			TerrainDataTile* tile = data->find(comp.tileCoord);
 			if (!tile || tile->weightRes <= 0 || tile->layerCount <= 0 || tile->weightData.empty())
-				return INVALID_ASSET_HANDLE;
+				return false;
 
 			// A changed resolution or slice count forces a rebuild; reusing the array
 			// would write past the end of the GL texture.
-			if (comp.weightMapHandle.isValid()) {
-				if (auto tex = ResourceManager::get<Texture2DArray>(comp.weightMapHandle))
-					if (tex->getWidth() == (uint32_t)tile->weightRes
-						&& tex->getHeight() == (uint32_t)tile->weightRes
-						&& tex->getLayers() == (uint32_t)tile->layerCount)
-						return comp.weightMapHandle;
-				ResourceManager::getStorage<Texture2DArray>().remove(comp.weightMapHandle);
-				comp.weightMapHandle = INVALID_ASSET_HANDLE;
+			if (comp.weightMap) {
+				if (comp.weightMap->getWidth() == (uint32_t)tile->weightRes
+					&& comp.weightMap->getHeight() == (uint32_t)tile->weightRes
+					&& comp.weightMap->getLayers() == (uint32_t)tile->layerCount)
+					return true;
+				comp.weightMap.reset();
 			}
 
 			// Guard the upload against a truncated/corrupt data file.
 			const size_t expected = (size_t)tile->layerCount * tile->weightRes * tile->weightRes;
 			if (tile->weightData.size() != expected)
-				return INVALID_ASSET_HANDLE;
+				return false;
 
 			auto tex = Texture2DArray::create((uint32_t)tile->weightRes, (uint32_t)tile->weightRes,
 				(uint32_t)tile->layerCount, TextureFormat::R8, nullptr);
 			if (!tex)
-				return INVALID_ASSET_HANDLE;
+				return false;
 			tex->setData(tile->weightData.data(), (uint32_t)tile->weightData.size());
 
-			auto& storage = ResourceManager::getStorage<Texture2DArray>();
-			const std::string key = "__terrain_weights_" + std::to_string(entityId);
-			storage.remove(key);
-			comp.weightMapHandle = storage.store(key, tex);
-			storage.pin(comp.weightMapHandle);
+			comp.weightMap = tex;
 			comp.bWeightsDirty = false;
 
-			return comp.weightMapHandle;
+			return true;
 		}
 
 		// Weight slices the material needs: one per layer, base counted. 1 when no
@@ -604,7 +580,7 @@ namespace ve {
 			TerrainComponent& comp = scene.getComponent<TerrainComponent>(entity);
 			if (makeBuildInputs(comp, sys).key() != key)
 				return false;
-			if (comp.generatedMeshHandle.isValid() && !comp.bDirty && comp.builtKey == key)
+			if (comp.mesh && !comp.bDirty && comp.builtKey == key)
 				return false;
 
 			// prevRes == 0 is the first bake, not a change: a loaded scene keeps its
@@ -624,7 +600,7 @@ namespace ve {
 				return false;
 			}
 
-			registerMesh(comp, entity, mesh);
+			comp.mesh = mesh;
 			comp.builtKey = key;
 			comp.bDirty = false;
 
@@ -884,8 +860,7 @@ namespace ve {
 			if (tile.weightData.size() != (size_t)tile.layerCount * sliceSize)
 				tile.weightData.assign((size_t)tile.layerCount * sliceSize, 0);
 
-			AssetHandle weights = ensureWeightMap(scene, comp, id, sys->tileSize);
-			if (!weights.isValid())
+			if (!ensureWeightMap(scene, comp, sys->tileSize))
 				continue;
 
 			uint8_t* slice = tile.weightData.data() + (size_t)layerIndex * sliceSize;
@@ -930,8 +905,7 @@ namespace ve {
 			if (tile.weightData.size() != (size_t)tile.layerCount * sliceSize)
 				tile.weightData.assign((size_t)tile.layerCount * sliceSize, 0);
 
-			AssetHandle weights = ensureWeightMap(scene, comp, id, sys->tileSize);
-			if (!weights.isValid())
+			if (!ensureWeightMap(scene, comp, sys->tileSize))
 				continue;
 
 			uint8_t* slice = tile.weightData.data() + (size_t)layerIndex * sliceSize;
@@ -1157,7 +1131,7 @@ namespace ve {
 		TerrainComponent& comp = scene.getComponent<TerrainComponent>(entity);
 
 		const uint64_t key = makeBuildInputs(comp, *sys).key();
-		if (comp.generatedMeshHandle.isValid() && !comp.bDirty && comp.builtKey == key)
+		if (comp.mesh && !comp.bDirty && comp.builtKey == key)
 			return;
 
 		// Noise graph wins when present, then heightmap, then the flat plane.
@@ -1171,8 +1145,7 @@ namespace ve {
 			return;
 		}
 
-		registerMesh(comp, entity,
-			TerrainMeshBuilder::buildFlatMesh(kFlatWorldSize, kFlatSegments));
+		comp.mesh = TerrainMeshBuilder::buildFlatMesh(kFlatWorldSize, kFlatSegments);
 		// A flat placeholder has no sampled height field: nothing for the brush to
 		// raycast, and no extent for a control map to line up with.
 		comp.heightField.clear();
@@ -1196,7 +1169,7 @@ namespace ve {
 		TerrainComponent& comp = scene.getComponent<TerrainComponent>(entity);
 
 		const uint64_t key = makeBuildInputs(comp, *sys).key();
-		if (comp.generatedMeshHandle.isValid() && !comp.bDirty && comp.builtKey == key)
+		if (comp.mesh && !comp.bDirty && comp.builtKey == key)
 			return;
 
 		// Only the noise source earns a worker: it samples and meshes a whole grid,
@@ -1373,7 +1346,7 @@ namespace ve {
 			return false;
 
 		TerrainComponent& comp = scene.getComponent<TerrainComponent>(entity);
-		if (!comp.bWeightsDirty || !comp.weightMapHandle.isValid())
+		if (!comp.bWeightsDirty || !comp.weightMap)
 			return false;
 
 		auto data = findTerrainDataOf(scene);
@@ -1383,17 +1356,14 @@ namespace ve {
 		if (!tile || tile->weightData.empty())
 			return false;
 
-		auto tex = ResourceManager::get<Texture2DArray>(comp.weightMapHandle);
-		if (!tex)
-			return false;
+		auto tex = comp.weightMap;
 
 		// A shape change needs a fresh allocation, not an in-place upload: drop the
-		// handle so ensureWeightMap rebuilds next frame.
+		// reference so ensureWeightMap rebuilds next frame.
 		if (tex->getWidth() != (uint32_t)tile->weightRes
 			|| tex->getHeight() != (uint32_t)tile->weightRes
 			|| tex->getLayers() != (uint32_t)tile->layerCount) {
-			ResourceManager::getStorage<Texture2DArray>().remove(comp.weightMapHandle);
-			comp.weightMapHandle = INVALID_ASSET_HANDLE;
+			comp.weightMap.reset();
 			return false;
 		}
 
@@ -1402,13 +1372,13 @@ namespace ve {
 		return true;
 	}
 
-	AssetHandle TerrainTile::ensureMaterialInstance(const glm::vec2& worldOrigin) {
+	Ref<Material> TerrainTile::ensureMaterialInstance(const glm::vec2& worldOrigin) {
 		Scene& scene = *m_scene;
 		const uint32_t entity = m_entity;
 
 		TerrainSystemComponent* sys = findSystemOf(scene);
 		if (!sys || !scene.getRegistry().has<TerrainComponent>(entity))
-			return INVALID_ASSET_HANDLE;
+			return nullptr;
 
 		TerrainComponent& comp = scene.getComponent<TerrainComponent>(entity);
 
@@ -1419,27 +1389,19 @@ namespace ve {
 
 		// Rebuild only when the base changed; the overrides below are refreshed on
 		// every call so they track a map that appears later and a transform that moves.
-		const bool upToDate = comp.materialInstanceHandle.isValid() &&
+		const bool upToDate = comp.materialInstance &&
 			comp.materialInstanceBase == baseHandle;
 
 		if (!upToDate) {
 			auto base = ResourceManager::get<Material>(baseHandle);
 			if (!base)
-				return INVALID_ASSET_HANDLE;
+				return nullptr;
 
 			if (!comp.materialInstance)
 				comp.materialInstance = CreateRef<MaterialInstance>();
 
 			comp.materialInstance->base = base;
 			comp.materialInstance->clearOverrides();
-
-			// Drop any entry a previous life of this id left behind: store() dedups by
-			// path and would otherwise hand back a stale resource.
-			auto& storage = ResourceManager::getStorage<Material>();
-			const std::string key = "__terrain_matinst_" + std::to_string(entity);
-			storage.remove(key);
-			comp.materialInstanceHandle = storage.store(key, comp.materialInstance);
-			storage.pin(comp.materialInstanceHandle);
 			comp.materialInstanceBase = baseHandle;
 		}
 
@@ -1447,17 +1409,17 @@ namespace ve {
 			// Engaged only once the tile has baked slices; until then the base's
 			// all-zero 1x1 default stands in.
 			const float span = tileWorldSize(comp, *sys);
-			AssetHandle weights = ensureWeightMap(scene, comp, entity, sys->tileSize);
+			ensureWeightMap(scene, comp, sys->tileSize);
 
-			if (weights.isValid() && span > 0.0f) {
-				comp.materialInstance->setTextureArray("u_Weights", weights,
+			if (comp.weightMap && span > 0.0f) {
+				comp.materialInstance->setTextureArray("u_Weights", comp.weightMap,
 					LayeredShaderBuilder::kWeightsTextureUnit);
 				comp.materialInstance->setVec2("u_TerrainOrigin", worldOrigin);
 				comp.materialInstance->setFloat("u_TerrainInvSize", 1.0f / span);
 			}
 		}
 
-		return comp.materialInstanceHandle;
+		return comp.materialInstance;
 	}
 
 	void TerrainTile::paint(const glm::vec2& localXZ, int layerIndex, float radius, float strength) {
@@ -1499,8 +1461,7 @@ namespace ve {
 			tile.weightData.assign((size_t)tile.layerCount * sliceSize, 0);
 
 		// Now the buffer exists, ensureWeightMap can build the array from it.
-		AssetHandle weights = ensureWeightMap(scene, comp, entity, sys->tileSize);
-		if (!weights.isValid())
+		if (!ensureWeightMap(scene, comp, sys->tileSize))
 			return;
 
 		const float worldSize = tileWorldSize(comp, *sys);

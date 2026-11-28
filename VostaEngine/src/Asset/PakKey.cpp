@@ -2,6 +2,7 @@
 #include "Asset/PakKey.h"
 
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -9,8 +10,13 @@
 #if defined(VE_PLATFORM_WINDOWS)
 	#include <bcrypt.h>
 	#pragma comment(lib, "bcrypt.lib")
+
+	// The packager patches this section in the engine binary copy it ships.
+	#pragma section(".pakkey", read, write)
+	#define VE_PAKKEY_SLOT __declspec(allocate(".pakkey")) __declspec(align(16))
 #else
 	#include <cstdio>
+	#define VE_PAKKEY_SLOT __attribute__((section(".pakkey"), aligned(16)))
 #endif
 
 namespace ve {
@@ -42,6 +48,44 @@ namespace pak {
 				out[i] = static_cast<uint8_t>(kMaskedKey[i] ^ kKeyMask[i]);
 		}
 
+		struct PackageKeySlot {
+			uint8_t  magic[sizeof(kPackageKeySlotMagic)];
+			uint32_t keyId;
+			uint8_t  maskedKey[kKeySize];
+			uint8_t  mask[kKeySize];
+		};
+		static_assert(sizeof(PackageKeySlot) == kPackageKeySlotSize);
+		static_assert(offsetof(PackageKeySlot, keyId) == kPackageKeySlotIdOffset);
+		static_assert(offsetof(PackageKeySlot, maskedKey) == kPackageKeySlotMaskedOffset);
+		static_assert(offsetof(PackageKeySlot, mask) == kPackageKeySlotMaskOffset);
+
+		// Non-const and volatile: /LTCG must not fold the initializer into
+		// keyById, because the shipped copy of this binary is patched on disk.
+		VE_PAKKEY_SLOT
+		volatile PackageKeySlot g_packageKeySlot = {
+			{ 'V', 'E', 'P', 'K', 'G', 'S', 'L', 'O', 'T',
+			  '0', '0', '0', '0', '0', '0', '1' },
+			0, {}, {},
+		};
+
+		bool readSlotKey(uint32_t id, uint8_t out[kKeySize]) {
+			const volatile uint8_t* slot =
+				reinterpret_cast<const volatile uint8_t*>(&g_packageKeySlot);
+			for (size_t i = 0; i < sizeof(kPackageKeySlotMagic); ++i) {
+				if (slot[i] != static_cast<uint8_t>(kPackageKeySlotMagic[i])) return false;
+			}
+			uint32_t slotId = 0;
+			for (int i = 0; i < 4; ++i)
+				slotId |= static_cast<uint32_t>(slot[kPackageKeySlotIdOffset + i]) << (i * 8);
+			if (slotId != id) return false;
+
+			for (size_t i = 0; i < kKeySize; ++i) {
+				out[i] = static_cast<uint8_t>(slot[kPackageKeySlotMaskedOffset + i] ^
+				                              slot[kPackageKeySlotMaskOffset + i]);
+			}
+			return true;
+		}
+
 	} // namespace
 
 	bool keyById(uint32_t id, uint8_t out[kKeySize]) {
@@ -53,6 +97,9 @@ namespace pak {
 				return true;
 			}
 		}
+		// The packaged runtime finds its per-package key here. The slot is
+		// immutable once the image is loaded, so no lock is needed.
+		if (id != kBuiltinKeyId && readSlotKey(id, out)) return true;
 		if (id != kBuiltinKeyId) return false;
 		decodeBuiltin(out);
 		return true;

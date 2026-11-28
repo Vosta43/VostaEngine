@@ -9,6 +9,8 @@
 
 namespace ve {
 
+	class StaticMesh;
+
 	// Fills the RVT's physical pages. Declares no screen target: it binds its own bake
 	// framebuffer, so it must not disturb the ping-pong chain. Per requested page it
 	// re-points the bake target at that page's slot and re-runs the terrain's layered
@@ -22,8 +24,9 @@ namespace ve {
 		// Scratch bindings, reused across draws to keep capacity.
 		MaterialBindingSet m_bindings;
 		// Meshes already drawn for the page in flight, so one tile's LOD chunks do not
-		// each redraw the whole mesh.
-		std::vector<AssetHandle> m_drawnMeshes;
+		// each redraw the whole mesh. Keyed by object identity, since a terrain mesh
+		// is component-owned and has no registry handle.
+		std::vector<const StaticMesh*> m_drawnMeshes;
 	};
 
 }

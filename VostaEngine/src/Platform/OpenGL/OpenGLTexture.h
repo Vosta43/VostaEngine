@@ -112,6 +112,8 @@ namespace ve {
 		const std::string& getTextureFilePath() const override { return m_path; }
 		void setData(void* data, uint32_t size) override;
 		void setDataLevel(void* data, uint32_t size, uint32_t mip) override;
+		void setDataLayer(const void* data, uint32_t size, uint32_t layer,
+			uint32_t mip = 0) override;
 
 		void bind(uint32_t slot = 0) const override;
 		void bindImage(uint32_t unit, ImageAccess access, int level = 0,

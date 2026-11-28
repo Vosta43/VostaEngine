@@ -67,21 +67,23 @@ namespace ve {
 						continue;
 				}
 
+				auto mesh = cmd.transientMesh;
+				if (!mesh) mesh = ResourceManager::get<StaticMesh>(cmd.meshHandle);
+				if (!mesh) continue;
+
 				// One draw per mesh: the bake wants the whole tile, not the camera's LOD.
-				if (std::find(m_drawnMeshes.begin(), m_drawnMeshes.end(), cmd.meshHandle) != m_drawnMeshes.end())
+				if (std::find(m_drawnMeshes.begin(), m_drawnMeshes.end(), mesh.get()) != m_drawnMeshes.end())
 					continue;
 
-				auto material = ResourceManager::get<Material>(cmd.materialHandle);
+				auto material = cmd.transientMaterial
+					? cmd.transientMaterial
+					: ResourceManager::get<Material>(cmd.materialHandle);
 				if (!material) continue;
 
 				Ref<Shader> shader = material->getShader();
 				if (!shader || !shader->isValid()) continue;
 
-				auto mesh = cmd.transientMesh;
-				if (!mesh) mesh = ResourceManager::get<StaticMesh>(cmd.meshHandle);
-				if (!mesh) continue;
-
-				m_drawnMeshes.push_back(cmd.meshHandle);
+				m_drawnMeshes.push_back(mesh.get());
 
 				shader->bind();
 				// The clip rect is built from absolute world XZ, so the model needs no

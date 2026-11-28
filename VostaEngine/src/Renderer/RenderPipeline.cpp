@@ -15,6 +15,7 @@
 #include "Renderer/RenderPass/PresentPass.h"
 #include "Renderer/RenderPass/RVTBakePass.h"
 #include "Renderer/RenderPass/RVTDebugPass.h"
+#include "Renderer/RenderPass/DebugLinesPass.h"
 #include "Renderer/RenderPass/RenderPassRegistry.h"
 
 #include <algorithm>
@@ -43,6 +44,7 @@ namespace ve {
                 r.add("present",    [] { return CreateRef<PresentPass>(); });
                 r.add("rvtbake",    [] { return CreateRef<RVTBakePass>(); });
                 r.add("rvtdbg",     [] { return CreateRef<RVTDebugPass>(); });
+                r.add("debugLines", [] { return CreateRef<DebugLinesPass>(); });
                 return r;
             }();
             return registry;
@@ -172,6 +174,9 @@ namespace ve {
         // The RVT debug overlay only has something to draw once a terrain-backed
         // virtual texture exists and the view is switched on.
         if (name == "rvtDebug")      return ctx.rvt != nullptr && ctx.rvtDebugView != 0;
+        // A soft-body wireframe only exists when a body asked for it; the collect
+        // pass sets the flag and fills the line list together.
+        if (name == "softBodyDebug") return ctx.softBodyDebug && !ctx.debugLines.empty();
         VE_CORE_WARN_PRINT("RenderPipeline: unknown condition provider '%s' (treated as false)", name.c_str());
         return false;
     }
@@ -197,6 +202,29 @@ namespace ve {
                 continue;
 
             ctx.previousTarget = lastTarget;
+
+            // Scene depth for a pass that needs it but does not produce it: the
+            // geometry pass owns the only depth attachment until a later stage asks
+            // for a copy. Done here rather than inside a pass so the description
+            // says where the depth comes from.
+            const std::string& depthFrom = pass->def().depthFrom;
+            if (!depthFrom.empty()) {
+                auto src = m_fboRegistry.find(depthFrom);
+                Ref<Framebuffer> dst = pass->target();
+                if (src == m_fboRegistry.end() || !src->second || !dst) {
+                    VE_CORE_WARN_PRINT("RenderPipeline: pass '%s' wants depth from '%s', which is not a known framebuffer",
+                                       pass->name().c_str(), depthFrom.c_str());
+                }
+                else if (!src->second->getDepthTexture() || !dst->getDepthTexture()) {
+                    VE_CORE_WARN_PRINT("RenderPipeline: pass '%s' cannot copy depth from '%s': a target has no depth attachment",
+                                       pass->name().c_str(), depthFrom.c_str());
+                }
+                else {
+                    const Framebuffer::BlitRect srcRect{ 0, 0, (int32_t)src->second->getWidth(), (int32_t)src->second->getHeight() };
+                    const Framebuffer::BlitRect dstRect{ 0, 0, (int32_t)dst->getWidth(), (int32_t)dst->getHeight() };
+                    src->second->blitTo(dst.get(), srcRect, dstRect, false, true);
+                }
+            }
 
             pass->execute(ctx);
 

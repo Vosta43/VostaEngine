@@ -406,7 +406,8 @@ void EditorDialogs::onGuiRender() {
             ImGui::RadioButton("PAK encrypted", &m_packageMode, 2);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Same archive with every chunk and the index sealed by "
-                                  "XChaCha20-Poly1305 under the runtime's built-in content key");
+                                  "XChaCha20-Poly1305 under a random per-package key embedded "
+                                  "in the shipped engine binary");
             ImGui::EndDisabled();
 
             ImGui::Separator();

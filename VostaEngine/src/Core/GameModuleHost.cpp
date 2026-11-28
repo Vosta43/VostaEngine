@@ -295,10 +295,12 @@ namespace ve {
 			return false;
 		}
 
-		// The tick lives on the scene, so the scene's update drives gameplay.
+		// The tick lives on the scene, so the scene's update drives gameplay. It is
+		// a frame system: the module renders the frame about to be presented, so it
+		// must run once per frame rather than at the fixed simulation cadence.
 		m_tick = CreateRef<GameplayTickSystem>(*m_module, scene);
 		m_scene = &scene;
-		scene.addSystem(m_tick);
+		scene.addFrameSystem(m_tick);
 
 		try {
 			m_module->onStart(scene);
@@ -306,7 +308,7 @@ namespace ve {
 		catch (...) {
 			m_lastError = "module threw during onStart";
 			VE_CORE_ERROR_PRINT("%s", m_lastError.c_str());
-			scene.removeSystem(m_tick);
+			scene.removeFrameSystem(m_tick);
 			m_tick.reset();
 			m_scene = nullptr;
 			return false;
@@ -327,7 +329,7 @@ namespace ve {
 			}
 		}
 
-		scene.removeSystem(m_tick);
+		scene.removeFrameSystem(m_tick);
 		m_tick.reset();
 		m_scene = nullptr;
 	}
@@ -337,7 +339,7 @@ namespace ve {
 		// module goes away, so nothing dangles into the freed DLL.
 		if (m_tick) {
 			if (m_scene)
-				m_scene->removeSystem(m_tick);
+				m_scene->removeFrameSystem(m_tick);
 			m_tick.reset();
 			m_scene = nullptr;
 		}

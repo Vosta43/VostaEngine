@@ -54,6 +54,9 @@ namespace ve {
 		if (steps == kMaxFixedStepsPerFrame && m_fixedAccumulator >= kFixedStep)
 			m_fixedAccumulator = 0.0;
 
+		// Once per frame, after the fixed slices that produced this frame's state.
+		tickFrameSystems(deltaTime);
+
 		if (m_audioEnabled) {
 			updateAudioListener();
 			tickAudio();
@@ -66,14 +69,31 @@ namespace ve {
 		tickParticles(fixedDt);
 	}
 
+	void Scene::tickFrameSystems(float deltaTime) {
+		// Copied: a system may add or remove frame systems from its own tick.
+		const std::vector<Ref<ECSystemBase>> systems = m_frameSystems;
+		for (const Ref<ECSystemBase>& system : systems) {
+			if (std::find(m_frameSystems.begin(), m_frameSystems.end(), system) != m_frameSystems.end())
+				system->onUpdate(deltaTime);
+		}
+	}
+
 	void Scene::stepFixed() {
 		tickFixedStep(static_cast<float>(kFixedStep));
+		// Paused single-stepping has to advance the module too: its tick is what
+		// gameplay is, and a paused host still renders what it produces.
+		tickFrameSystems(static_cast<float>(kFixedStep));
 	}
 
 	void Scene::ensurePhysicsWorld() {
 		if (m_physicsWorld)
 			return;
-		if (m_entityRegistry.view<RigidBodyComponent>().empty())
+		// Terrain tiles collide without a rigid body, and gameplay raycasts them,
+		// so they need a world too. A soft body also queries colliders while
+		// having no rigid body of its own.
+		if (m_entityRegistry.view<RigidBodyComponent>().empty() &&
+			m_entityRegistry.view<TerrainComponent>().empty() &&
+			m_entityRegistry.view<SoftBodyComponent>().empty())
 			return;
 
 		// Simulate around the play area, where float precision is still meaningful.
@@ -207,9 +227,9 @@ namespace ve {
 		for (auto& et : terrainGroup) {
 			auto& transform = m_entityRegistry.get<TransformComponent>(et);
 			auto& terrainComp = m_entityRegistry.get<TerrainComponent>(et);
-			if (terrainComp.generatedMeshHandle.isValid()) {
+			if (terrainComp.mesh) {
 				uint32_t entityID = (uint32_t)et;
-				Renderer3D::drawPickingMesh(transform.matrix(), terrainComp.generatedMeshHandle, entityID);
+				Renderer3D::drawPickingMesh(transform.matrix(), terrainComp.mesh, entityID);
 			}
 		}
 

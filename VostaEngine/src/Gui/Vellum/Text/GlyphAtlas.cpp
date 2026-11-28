@@ -45,6 +45,10 @@ namespace ve::vellum {
 		m_renderer->registerTexture(m_id, m_texture);
 	}
 
+	Texture2D* GlyphAtlas::texture() const {
+		return m_texture.get();
+	}
+
 	const GlyphAtlas::Glyph* GlyphAtlas::find(const Key& key) const {
 		const auto found = m_glyphs.find(key);
 		return found != m_glyphs.end() ? &found->second : nullptr;

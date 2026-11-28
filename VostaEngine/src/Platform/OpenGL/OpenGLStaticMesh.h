@@ -9,7 +9,8 @@ namespace ve {
 
 	class VE_API OpenGLStaticMesh : public StaticMesh {
 	public:
-		OpenGLStaticMesh(Ref<StaticMeshResource> StaticMeshResource);
+		OpenGLStaticMesh(Ref<StaticMeshResource> StaticMeshResource,
+						 BufferUsage usage = BufferUsage::Static);
 
 		void bind() const override;
 		void unbind() const override;
@@ -26,8 +27,13 @@ namespace ve {
 		glm::vec3 getAabbMin() const override { return m_aabbMin; }
 		glm::vec3 getAabbMax() const override { return m_aabbMax; }
 
+		void updateVertices(const void* data, uint32_t byteSize) override;
+
 	private:
 		Ref<VertexArray> m_vertexArray;
+		// Kept so updateVertices can reach the storage; the VAO alone only
+		// records the binding, not the buffer object.
+		Ref<VertexBuffer> m_vertexBuffer;
 		uint32_t m_vertexCount = 0;
 		uint32_t m_indexCount = 0;
 

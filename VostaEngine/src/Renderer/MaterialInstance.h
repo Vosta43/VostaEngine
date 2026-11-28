@@ -41,6 +41,10 @@ namespace ve {
 
 		void setTexture(const std::string& name, AssetHandle texture, uint32_t unit);
 		void setTextureArray(const std::string& name, AssetHandle texture, uint32_t unit);
+		// Bind a texture the caller owns directly, bypassing the registry. Needed
+		// for runtime-only maps such as a terrain tile's weight array, which has no
+		// path identity.
+		void setTextureArray(const std::string& name, const Ref<Texture2DArray>& texture, uint32_t unit);
 		void setInt(const std::string& name, int value);
 		void setFloat(const std::string& name, float value);
 		void setVec2(const std::string& name, const glm::vec2& value);

@@ -27,7 +27,8 @@ PieSession::~PieSession() {
 
 bool PieSession::start(Application& app, const Ref<Scene>& authored, const std::string& modulePath,
                        const PieConfig& config, const SceneViewConfig& viewConfig,
-                       const Camera* startCamera) {
+                       const Camera* startCamera, SceneView::CameraSource cameraSource,
+                       const Entity& sceneCameraEntity) {
     if (isLive()) {
         VE_CORE_WARN_PRINT("%s", "PieSession: a session is already running");
         return false;
@@ -92,7 +93,11 @@ bool PieSession::start(Application& app, const Ref<Scene>& authored, const std::
             // A real target before the first tile is laid out, so the first
             // frame renders instead of showing an empty texture.
             world.view->setSize(viewConfig.width, viewConfig.height);
-            world.view->setCameraSource(SceneView::CameraSource::Scene);
+            // Mirror the editor's camera choice instead of forcing a scene camera:
+            // Play must not yank the user out of the free camera they were flying.
+            world.view->setCameraSource(cameraSource);
+            if (cameraSource == SceneView::CameraSource::Scene)
+                world.view->setSceneCameraEntity(sceneCameraEntity);
             world.view->setInputEnabled(false);
 
             if (isServer)
@@ -133,9 +138,15 @@ void PieSession::update(float deltaTime) {
         world.ctx->tick(deltaTime);
 
         // Each tile renders into its own framebuffer; the editor's own view is
-        // parked while PIE is live, so nothing else would draw these.
-        if (world.view)
+        // parked while PIE is live, so nothing else would draw these. Only the
+        // focused tile flying its own camera takes look input, so a scene-driven
+        // tile never steals the right-drag from the one the user is playing.
+        if (world.view) {
+            world.view->setInputEnabled(
+                m_viewportHovered && i == m_focusedWorld
+                && world.view->getCameraSource() == SceneView::CameraSource::Editor);
             world.view->onUpdate(deltaTime);
+        }
     }
 
     m_stepOnce = false;

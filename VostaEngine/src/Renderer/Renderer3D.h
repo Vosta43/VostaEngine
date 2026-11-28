@@ -17,6 +17,8 @@ namespace ve {
         static void beginScene(const glm::mat4& viewProjection);
         static void drawMesh(const glm::mat4& transform, AssetHandle meshHandle);
         static void drawPickingMesh(const glm::mat4& transform, AssetHandle meshHandle, uint32_t entityID);
+        // Direct mesh for a resource with no registry handle (e.g. a terrain tile).
+        static void drawPickingMesh(const glm::mat4& transform, const Ref<StaticMesh>& mesh, uint32_t entityID);
         static void endScene();
         static void flush();
 
@@ -39,6 +41,8 @@ namespace ve {
             glm::mat4 transform;
             AssetHandle meshHandle;
             uint32_t entityID;
+            // Set for a mesh with no registry handle; preferred over meshHandle.
+            Ref<StaticMesh> transientMesh;
         };
         static std::vector<MeshDrawCommand> s_drawCommands;
         static std::vector<PickingDrawCommand> s_pickingCommands;

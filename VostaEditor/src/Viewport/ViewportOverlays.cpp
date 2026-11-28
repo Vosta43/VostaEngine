@@ -116,7 +116,9 @@ void ViewportOverlays::drawOverlays(SceneView& view, const Ref<Scene>& scene, ui
             // be drawn at the eye -- skip it.
             const bool sceneDriven = view.isSceneDriven();
             uint32_t activeCam = view.getSceneCameraEntity().getId();
-            if (activeCam == 0xFFFFFFFFu) activeCam = scene->getPrimaryCameraEntity().getId();
+            if (activeCam == 0xFFFFFFFFu
+                || !scene->getRegistry().has<CameraComponent>(activeCam))
+                activeCam = scene->getPrimaryCameraEntity().getId();
 
             const glm::mat4 viewProj =
                 view.getCamera().getProjectionMatrix() * view.getCamera().getViewMatrix();
@@ -356,7 +358,9 @@ void ViewportOverlays::renderCameraBillboards(SceneView& view, const Ref<Scene>&
     // -- skip it, same as the frustum overlay.
     const bool sceneDriven = view.isSceneDriven();
     uint32_t activeCam = view.getSceneCameraEntity().getId();
-    if (activeCam == 0xFFFFFFFFu) activeCam = scene->getPrimaryCameraEntity().getId();
+    if (activeCam == 0xFFFFFFFFu
+        || !scene->getRegistry().has<CameraComponent>(activeCam))
+        activeCam = scene->getPrimaryCameraEntity().getId();
 
     for (auto entity : cameraView) {
         if (sceneDriven && entity == activeCam) continue;

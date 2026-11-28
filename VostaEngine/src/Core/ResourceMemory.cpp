@@ -13,6 +13,7 @@
 #include "Gui/Hud/HudAsset.h"
 #include "Particle/ParticleAsset.h"
 #include "Audio/SoundAsset.h"
+#include "Physics/SoftBodyCollisionAsset.h"
 
 #include <cstdint>
 
@@ -130,5 +131,17 @@ namespace ve {
 		// bytes resident to feed the voice's decoder.
 		return sound.samples.size() * sizeof(float)
 			+ (sound.encoded ? sound.encoded->size() : 0);
+	}
+
+	size_t estimateBytes(const SoftBodyCollisionAsset& collision) {
+		const SoftBodyLatticeSpec& spec = collision.lattice;
+		return spec.nodes.size() * sizeof(glm::vec3)
+			+ spec.nodeRadius.size() * sizeof(float)
+			+ spec.nodeGroup.size() * sizeof(uint16_t)
+			+ spec.beams.size() * sizeof(SoftBodyLatticeSpec::Beam)
+			+ spec.groupStrength.size() * sizeof(float)
+			+ spec.triangles.size() * sizeof(SoftBodyLatticeSpec::Triangle)
+			+ spec.wheels.size() * sizeof(SoftBodyLatticeSpec::WheelAnchor)
+			+ collision.sourceMesh.size();
 	}
 }

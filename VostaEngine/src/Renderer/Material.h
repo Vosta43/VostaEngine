@@ -29,6 +29,10 @@ namespace ve {
 		AssetHandle   textureHandle;
 		uint32_t      unit = 0;
 		TextureTarget target = TextureTarget::Texture2D;
+		// A runtime-only texture with no registry handle (e.g. a terrain tile's
+		// weight array). Preferred over textureHandle when set, so a producer never
+		// has to invent a synthetic path key just to get its texture bound.
+		Ref<Texture>  texture;
 	};
 
 	// One named scalar/vector uniform a material wants set for a draw.

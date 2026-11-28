@@ -81,6 +81,11 @@ namespace ve::vellum {
         // size per layout scale. Null when `name` is unknown.
         Font* findFont(const std::string& name) const { return m_fonts.find(name); }
 
+        // The shared glyph atlas, for world-space text drawn outside this tree.
+        // Defined out of line so the dllexport class emits and exports it even when
+        // nothing inside the DLL uses it.
+        GlyphAtlas& glyphAtlas();
+
         // Loads `path` as a UI texture on first request and registers it with the
         // renderer; `sizeOut` receives its pixel size. Returns 0 when the file does
         // not load. Paths resolve against the engine/project roots like any asset.

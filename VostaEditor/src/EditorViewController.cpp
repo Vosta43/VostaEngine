@@ -46,10 +46,10 @@ void EditorViewController::setLocked(bool locked)
     m_propertyPanel.setLocked(locked);
 }
 
-void EditorViewController::onGuiRender(uint32_t& selectedEntity)
+void EditorViewController::onGuiRender(EntitySelection& selection)
 {
-    m_outliner.onGuiRender(selectedEntity);
-    m_propertyPanel.onGuiRender(selectedEntity);
+    m_outliner.onGuiRender(selection);
+    m_propertyPanel.onGuiRender(selection);
 }
 
 } // namespace ve

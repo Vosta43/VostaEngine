@@ -25,6 +25,18 @@ struct GlobeStats {
     int built    = 0;
 };
 
+// Main-view mesh culling readout for the editor toolbar.
+struct MeshCullStats {
+    uint32_t tested = 0;
+    uint32_t drawn  = 0;
+};
+
+// Main-view LOD readout: how many static-mesh entities drew at each baked level.
+struct MeshLodStats {
+    static constexpr int kLevels = 4;
+    uint32_t counts[kLevels] = {};
+};
+
 // Renders the CONTENT of a scene into a target framebuffer for one frame:
 // collects meshes/lights/sprites into a RenderContext, fills skybox IBL and
 // atmosphere/cloud LUTs via BakeService, runs the RenderPipeline, then
@@ -44,6 +56,10 @@ public:
     // GBuffer pass. Off by default.
     void setWireframe(bool wireframe) { m_wireframe = wireframe; }
 
+    // LOD coloration debug view (0 = off, 1 = flat colour per LOD level). Only
+    // shaders that declare u_Lod/u_LodDebug are affected.
+    void setLodDebug(int mode) { m_lodDebug = mode; }
+
     // Editor view helper: y=0 ground grid composited by the present pass. Off by
     // default.
     void setGroundGrid(bool groundGrid) { m_groundGrid = groundGrid; }
@@ -59,16 +75,25 @@ public:
     // Editor prototype toggle: draw a fixed-LOD cube-sphere as the planet body.
     void setShowGlobe(bool show) { m_showGlobe = show; }
 
+    // Frustum culling for the main view and the shadow cascades. On by default.
+    void setFrustumCulling(bool enabled) { m_frustumCulling = enabled; }
+
     GlobeStats getGlobeStats() const;
+    MeshCullStats getMeshCullStats() const { return m_meshCull; }
+    MeshLodStats getMeshLodStats() const { return m_meshLod; }
 
 private:
     Ref<Scene>         m_scene;
     Ref<SceneRenderer> m_sceneRenderer;
     bool               m_wireframe = false;
+    int                m_lodDebug = 0;
     bool               m_groundGrid = false;
     bool               m_taa = true;
     int                m_rvtDebugView = 0;
     bool               m_showGlobe = false;
+    bool               m_frustumCulling = true;
+    MeshCullStats      m_meshCull;
+    MeshLodStats       m_meshLod;
     // The prototype globe's face-indexed LOD quad-tree (selects + caches tiles).
     CubeSphereLod      m_globeLod;
     // Last frame's jittered view-projection and the origin it was built against.

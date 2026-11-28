@@ -11,8 +11,10 @@
 #include "Platform/Process.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -28,7 +30,7 @@ namespace {
 
     // Mirrors project() VERSION in CMakeLists.txt, recorded in build.json so a
     // shipped folder can be traced back to the engine that produced it.
-    constexpr const char* kEngineVersion = "0.2.15";
+    constexpr const char* kEngineVersion = "0.3.0";
 
     // zstd's default level: packaging stays interactive; shipping size is close
     // enough to level 19 for content that is mostly already-compressed images.
@@ -254,6 +256,155 @@ namespace {
         return buf;
     }
 
+    // ── Package content key ─────────────────────────────────────────────────
+    // The packaged engine binary carries the package's random content key in a
+    // dedicated PE section (see Asset/PakKey.h). Locating it by section name
+    // keeps the patch independent of code layout; scanning for the magic would
+    // also match the copy keyById compares against.
+
+    uint16_t readLe16(const uint8_t* p) {
+        return static_cast<uint16_t>(p[0] | (p[1] << 8));
+    }
+
+    uint32_t readLe32(const uint8_t* p) {
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+               (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+    }
+
+    bool findKeySlot(const fs::path& dll, uint64_t& rawOffset, std::string& error) {
+        std::ifstream in(dll, std::ios::binary);
+        if (!in) {
+            error = "cannot read " + dll.string();
+            return false;
+        }
+        in.seekg(0, std::ios::end);
+        const std::streamoff end = in.tellg();
+        if (end < 0x40) {
+            error = "engine binary is not a PE image: " + dll.string();
+            return false;
+        }
+        const uint64_t fileSize = static_cast<uint64_t>(end);
+        in.seekg(0, std::ios::beg);
+
+        uint8_t dosHeader[0x40] = {};
+        in.read(reinterpret_cast<char*>(dosHeader), sizeof(dosHeader));
+        if (!in || dosHeader[0] != 'M' || dosHeader[1] != 'Z') {
+            error = "engine binary is not a PE image: " + dll.string();
+            return false;
+        }
+
+        const uint32_t peOffset = readLe32(dosHeader + 0x3C);
+        if (peOffset > fileSize || fileSize - peOffset < 24) {
+            error = "engine binary is not a PE image: " + dll.string();
+            return false;
+        }
+
+        uint8_t peHeader[24] = {};
+        in.seekg(peOffset, std::ios::beg);
+        in.read(reinterpret_cast<char*>(peHeader), sizeof(peHeader));
+        if (!in || std::memcmp(peHeader, "PE\0\0", 4) != 0) {
+            error = "engine binary is not a PE image: " + dll.string();
+            return false;
+        }
+
+        const uint16_t sectionCount = readLe16(peHeader + 6);
+        const uint16_t optionalSize = readLe16(peHeader + 20);
+        const uint64_t sectionTable = static_cast<uint64_t>(peOffset) + 24 + optionalSize;
+        if (sectionCount == 0 || sectionTable > fileSize ||
+            fileSize - sectionTable < static_cast<uint64_t>(sectionCount) * 40) {
+            error = "engine binary has no section table: " + dll.string();
+            return false;
+        }
+
+        for (uint16_t i = 0; i < sectionCount; ++i) {
+            uint8_t section[40] = {};
+            in.seekg(static_cast<std::streamoff>(sectionTable +
+                                                 static_cast<uint64_t>(i) * 40),
+                     std::ios::beg);
+            in.read(reinterpret_cast<char*>(section), sizeof(section));
+            if (!in) {
+                error = "cannot read the engine binary section table";
+                return false;
+            }
+            if (std::memcmp(section, pak::kPackageKeySlotSection,
+                            sizeof(pak::kPackageKeySlotSection)) != 0) {
+                continue;
+            }
+
+            const uint32_t rawSize = readLe32(section + 16);
+            const uint32_t rawPtr  = readLe32(section + 20);
+            if (rawSize < pak::kPackageKeySlotSize || rawPtr > fileSize ||
+                fileSize - rawPtr < pak::kPackageKeySlotSize) {
+                error = "the package key slot in " + dll.string() + " is truncated";
+                return false;
+            }
+
+            uint8_t magic[sizeof(pak::kPackageKeySlotMagic)] = {};
+            in.seekg(rawPtr, std::ios::beg);
+            in.read(reinterpret_cast<char*>(magic), sizeof(magic));
+            if (!in || std::memcmp(magic, pak::kPackageKeySlotMagic, sizeof(magic)) != 0) {
+                error = "the package key slot in " + dll.string() + " is not initialised";
+                return false;
+            }
+            rawOffset = rawPtr;
+            return true;
+        }
+
+        error = "engine binary has no package key slot (" + dll.string() +
+                "); rebuild VostaEngineSdk";
+        return false;
+    }
+
+    bool patchKeySlot(const fs::path& dll, uint32_t keyId, const uint8_t key[pak::kKeySize],
+                      std::string& error) {
+        uint64_t slotOffset = 0;
+        if (!findKeySlot(dll, slotOffset, error)) return false;
+
+        std::array<uint8_t, pak::kKeySize> mask = {};
+        if (!pak::randomBytes(mask.data(), mask.size())) {
+            error = "the system random number generator failed";
+            return false;
+        }
+
+        std::vector<uint8_t> record(4 + pak::kKeySize * 2);
+        for (int i = 0; i < 4; ++i)
+            record[i] = static_cast<uint8_t>((keyId >> (i * 8)) & 0xFF);
+        for (size_t i = 0; i < pak::kKeySize; ++i) {
+            record[4 + i] = static_cast<uint8_t>(key[i] ^ mask[i]);
+            record[4 + pak::kKeySize + i] = mask[i];
+        }
+
+        // CopyFile carries the source's read-only attribute over.
+        std::error_code ec;
+        fs::permissions(dll, fs::perms::owner_write, fs::perm_options::add, ec);
+
+        std::fstream out(dll, std::ios::in | std::ios::out | std::ios::binary);
+        if (!out) {
+            error = "cannot open " + dll.string() + " for patching";
+            return false;
+        }
+        out.seekp(static_cast<std::streamoff>(slotOffset + pak::kPackageKeySlotIdOffset));
+        out.write(reinterpret_cast<const char*>(record.data()),
+                  static_cast<std::streamsize>(record.size()));
+        out.flush();
+        if (!out) {
+            error = "cannot write the package key slot in " + dll.string();
+            return false;
+        }
+
+        // The shipped runtime reads the slot, not this process's key ring, so
+        // verify the bytes that actually landed on disk.
+        std::vector<uint8_t> check(record.size());
+        out.seekg(static_cast<std::streamoff>(slotOffset + pak::kPackageKeySlotIdOffset));
+        out.read(reinterpret_cast<char*>(check.data()),
+                 static_cast<std::streamsize>(check.size()));
+        if (!out || check != record) {
+            error = "the package key slot did not verify in " + dll.string();
+            return false;
+        }
+        return true;
+    }
+
     // ── Reference check ─────────────────────────────────────────────────────
     // A package fails at runtime, not at build time, when an asset points at a
     // file the job did not copy: the file is simply absent and the loader falls
@@ -353,6 +504,20 @@ namespace {
             fail("Engine SDK payload is incomplete ('" + missing + "' missing under " +
                  sdkRoot().string() + "). Build the VostaEngineSdk project, then retry.");
             return;
+        }
+
+        // An encrypted package needs the key slot in the engine binary that
+        // will ship with it. Check before creating any output, so a stale SDK
+        // fails fast instead of leaving a half-written folder behind.
+        uint32_t contentKeyId = 0;
+        uint8_t  contentKey[pak::kKeySize] = {};
+        if (opts.mode == PackMode::PakEncrypted) {
+            uint64_t slotOffset = 0;
+            std::string slotError;
+            if (!findKeySlot(sdkRoot() / "bin" / "VostaEngine.dll", slotOffset, slotError)) {
+                fail(slotError);
+                return;
+            }
         }
 
         // The version is a folder suffix rather than a nested folder, so the
@@ -476,12 +641,28 @@ namespace {
             const fs::path archive = outRoot / (project.name + ".pak");
             pak::Writer writer;
             if (opts.mode == PackMode::PakEncrypted) {
-                if (!writer.openEncrypted(archive.string(), pak::kBuiltinKeyId, &err)) {
+                // A fresh key per package: pulling one package's key out of its
+                // binary must not unlock any other package.
+                do {
+                    if (!pak::randomBytes(&contentKeyId, sizeof(contentKeyId))) {
+                        fail("the system random number generator failed");
+                        return;
+                    }
+                } while (contentKeyId == pak::kBuiltinKeyId);
+                if (!pak::randomBytes(contentKey, sizeof(contentKey))) {
+                    fail("the system random number generator failed");
+                    return;
+                }
+                if (!pak::registerKey(contentKeyId, contentKey)) {
+                    fail("could not register the package content key");
+                    return;
+                }
+                if (!writer.openEncrypted(archive.string(), contentKeyId, &err)) {
                     fail("Could not create " + archive.filename().string() + ": " + err);
                     return;
                 }
-                logLine("  encrypted with content key #" +
-                        std::to_string(pak::kBuiltinKeyId));
+                logLine("  encrypted with per-package content key #" +
+                        std::to_string(contentKeyId));
             } else if (!writer.open(archive.string(), &err)) {
                 fail("Could not create " + archive.filename().string() + ": " + err);
                 return;
@@ -556,6 +737,22 @@ namespace {
         fs::copy_file(sdk / "bin" / "VostaEngine.dll", outRoot / "VostaEngine.dll",
                       fs::copy_options::overwrite_existing, ec);
         if (ec) { fail("Could not copy VostaEngine.dll."); return; }
+
+        if (opts.mode == PackMode::PakEncrypted) {
+            std::string slotError;
+            if (!patchKeySlot(outRoot / "VostaEngine.dll", contentKeyId, contentKey,
+                              slotError)) {
+                fail(slotError);
+                return;
+            }
+            logLine("  embedded content key #" + std::to_string(contentKeyId) +
+                    " in VostaEngine.dll");
+
+            // g_keys keeps a copy for this session's verification; the stack
+            // copy has served its purpose.
+            volatile uint8_t* keyBytes = contentKey;
+            for (size_t i = 0; i < sizeof(contentKey); ++i) keyBytes[i] = 0;
+        }
 
         // The player loads the module from <projectRoot>/Binaries/game.dll, and in
         // a package the project root is the output folder -- so the build output

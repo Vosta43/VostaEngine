@@ -7,13 +7,20 @@
 #include "RenderPipeline.h"
 #include "FrameBuffer.h"
 
+#include <memory>
+
 namespace ve {
-	
+
+	class StaticMesh;
+
 	class VE_API ThumbnailRenderer {
 	public:
-		
+
 		static Ref<Texture2D> getMaterialThumbnail(AssetHandle materialHandle);
 		static Ref<Texture2D> getStaticMeshThumbnail(AssetHandle staticMeshHandle);
+		// Same, for a mesh the caller owns directly (no registry handle). Cached by
+		// object identity, so a rebuilt mesh re-bakes.
+		static Ref<Texture2D> getStaticMeshThumbnail(const Ref<StaticMesh>& staticMesh);
 
 		// Single proactive bake entry: bakes previews for every material and
 		// static mesh currently loaded. Cached entries are skipped, so repeated
@@ -38,9 +45,17 @@ namespace ve {
 			// The FBO owns the GL name behind `texture` (a non-owning wrapper)
 			// and deletes it on destruction, so the cache has to keep it alive.
 			Ref<Framebuffer> owner;
+			// Source of a transient-mesh thumbnail; empty for the handle-keyed caches.
+			// A stale pointer reuse is detected by comparing it with the request.
+			std::weak_ptr<StaticMesh> source;
 		};
 		static std::unordered_map<uint32_t, CachedThumbnail> s_cache;
 		static std::unordered_map<uint32_t, CachedThumbnail> s_meshCache;
+		static std::unordered_map<uint32_t, CachedThumbnail> s_transientMeshCache;
+
+		// Render one mesh preview. The handle-keyed entry point names the mesh
+		// through the registry; the transient one already holds it.
+		static CachedThumbnail renderMeshThumbnail(const Ref<StaticMesh>& staticMesh);
 
 	};
 

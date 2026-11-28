@@ -45,9 +45,14 @@ public:
     // `startCamera` seeds every world's fallback camera with the editor's pose,
     // so Play starts where the user was looking (a scene without a camera
     // component would otherwise land on the view's untouched default).
+    // The tiles inherit the editor view's camera source: a free camera keeps
+    // flying, a piloted scene camera is re-resolved in each clone by entity id
+    // (clones share the authored ids).
     bool start(Application& app, const Ref<Scene>& authored, const std::string& modulePath,
                const PieConfig& config, const SceneViewConfig& viewConfig,
-               const Camera* startCamera = nullptr);
+               const Camera* startCamera = nullptr,
+               SceneView::CameraSource cameraSource = SceneView::CameraSource::Editor,
+               const Entity& sceneCameraEntity = Entity{});
 
     // Server first, then clients, so a snapshot a client applies this frame
     // describes this frame's server state.
@@ -69,11 +74,17 @@ public:
     void setFocusedWorld(size_t index);
     size_t focusedWorld() const { return m_focusedWorld; }
 
+    // True while the pointer is over the tiled viewport. A focused tile flying
+    // its own camera takes look/zoom input only then, so a click in another
+    // panel cannot grab the cursor.
+    void setViewportHovered(bool hovered) { m_viewportHovered = hovered; }
+
 private:
     std::vector<World> m_worlds;
     State  m_state = State::Edit;
     size_t m_focusedWorld = 0;
     bool   m_stepOnce = false;
+    bool   m_viewportHovered = false;
 };
 
 }

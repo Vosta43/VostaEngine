@@ -39,7 +39,9 @@ namespace ve {
 	void MaterialInstance::setTexture(const std::string& name, AssetHandle texture, uint32_t unit) {
 		for (auto& e : overrides.textures) {
 			if (e.uniformName == name) {
-				e.textureHandle = texture; e.unit = unit; e.target = TextureTarget::Texture2D; return;
+				e.textureHandle = texture; e.unit = unit; e.target = TextureTarget::Texture2D;
+				e.texture.reset();
+				return;
 			}
 		}
 		overrides.textures.push_back({ name, texture, unit, TextureTarget::Texture2D });
@@ -48,10 +50,26 @@ namespace ve {
 	void MaterialInstance::setTextureArray(const std::string& name, AssetHandle texture, uint32_t unit) {
 		for (auto& e : overrides.textures) {
 			if (e.uniformName == name) {
-				e.textureHandle = texture; e.unit = unit; e.target = TextureTarget::Texture2DArray; return;
+				e.textureHandle = texture; e.unit = unit; e.target = TextureTarget::Texture2DArray;
+				e.texture.reset();
+				return;
 			}
 		}
 		overrides.textures.push_back({ name, texture, unit, TextureTarget::Texture2DArray });
+	}
+
+	void MaterialInstance::setTextureArray(const std::string& name, const Ref<Texture2DArray>& texture,
+		uint32_t unit) {
+		for (auto& e : overrides.textures) {
+			if (e.uniformName == name) {
+				e.textureHandle = INVALID_ASSET_HANDLE; e.unit = unit;
+				e.target = TextureTarget::Texture2DArray; e.texture = texture;
+				return;
+			}
+		}
+		MaterialTextureBinding binding{ name, INVALID_ASSET_HANDLE, unit, TextureTarget::Texture2DArray };
+		binding.texture = texture;
+		overrides.textures.push_back(binding);
 	}
 
 	void MaterialInstance::fillBindings(MaterialBindingSet& out) const {
@@ -74,6 +92,7 @@ namespace ve {
 					d.textureHandle = s.textureHandle;
 					d.unit = s.unit;
 					d.target = s.target;
+					d.texture = s.texture;
 					replaced = true;
 					break;
 				}

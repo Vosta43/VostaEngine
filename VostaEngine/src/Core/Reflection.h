@@ -33,6 +33,11 @@ namespace ve {
 		float speed = 0.0f;   // custom drag step; 0 = derive from (max-min)*0.01
 		std::string format; // DragFloat display/typing format, e.g. "%.6f"; empty = "%.3f"
 		std::vector<std::string> options;
+
+		// Copies one property value between two objects of the owning type
+		// (multi-select editing spreads an edited value to every selected entity).
+		// Typed by the macro, so the panel never needs to know the C++ type.
+		std::function<void(void* dst, const void* src)> assign;
 	};
 
 	// Parses a VEPROPERTY meta string into a ReflectionProperty. Defined in
@@ -134,6 +139,9 @@ namespace ve {
             parseMeta(metaStr, rp); \
             rp.getter = [](void* obj) -> void* { \
                 return &(static_cast<className*>(obj)->propertyName); \
+            }; \
+            rp.assign = [](void* dst, const void* src) { \
+                *static_cast<propertyType*>(dst) = *static_cast<const propertyType*>(src); \
             }; \
             className##Reflection::addProperty(rp); \
         } \

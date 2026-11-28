@@ -34,7 +34,7 @@ public:
     void setSpawnPlacement(SpawnPlacementFn fn);
 
     // Renders the outliner and property panels.
-    void onGuiRender(uint32_t& selectedEntity);
+    void onGuiRender(EntitySelection& selection);
 
     // Puts both panels into read-only mode while a play session is live: they
     // stop drawing their editing UI rather than editing a scene the viewport is no

@@ -17,6 +17,8 @@ class Framebuffer;
 class Event;
 class EventDispatcher;
 struct GlobeStats;
+struct MeshCullStats;
+struct MeshLodStats;
 
 // How a view is spun up. Host-relative asset paths live here so the engine
 // never hardcodes a project's directory layout.
@@ -105,6 +107,8 @@ public:
     uint32_t getHeight() const { return m_height; }
 
     void setWireframe(bool wireframe);
+    // LOD coloration debug view (0 = off, 1 = flat colour per LOD level).
+    void setLodDebug(int mode);
     void setGroundGrid(bool groundGrid);
     void setTAAEnabled(bool enabled);
     // Runtime virtual texture debug view (0 = off; see
@@ -112,8 +116,14 @@ public:
     void setRVTDebugView(int view);
     // Prototype planet body (fixed-LOD cube-sphere); needs an atmosphere.
     void setShowGlobe(bool show);
+    // Frustum culling for the main view and the shadow cascades.
+    void setFrustumCulling(bool enabled);
     // Last frame's globe LOD readout.
     GlobeStats getGlobeStats() const;
+    // Last frame's main-view mesh culling readout.
+    MeshCullStats getMeshCullStats() const;
+    // Last frame's main-view LOD readout.
+    MeshLodStats getMeshLodStats() const;
 
 private:
     void handleScroll(Event& e);

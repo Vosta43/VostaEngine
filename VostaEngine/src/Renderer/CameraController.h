@@ -35,7 +35,10 @@ namespace ve {
         float m_lastMouseY = 0.0f;
         bool  m_firstMouse = true;
 
-        bool m_active;
+        // False until the host activates a drag. Several hosts (the editor, each
+        // PIE view) construct a controller and only some ever activate it, so an
+        // uninitialized value would let a never-activated view read motion.
+        bool m_active = false;
     };
 
 }

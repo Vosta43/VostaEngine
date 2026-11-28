@@ -2,7 +2,8 @@
   "shaders": [
     { "name": "gbuffer",     "path": "VostaEngine/resources/shaders/gbuffer.glsl" },
     { "name": "postprocess", "path": "VostaEngine/resources/shaders/postprocess.glsl" },
-    { "name": "screen",      "path": "VostaEngine/resources/shaders/screen.glsl" }
+    { "name": "screen",      "path": "VostaEngine/resources/shaders/screen.glsl" },
+    { "name": "debug_lines", "path": "VostaEngine/resources/shaders/debug_lines.glsl" }
   ],
 
   "framebuffers": [
@@ -47,6 +48,13 @@
       "inputs": [
         { "uniform": "u_ScreenTexture", "unit": 0, "source": "post" }
       ]
+    },
+
+    {
+      "name": "softBodyDebug", "type": "debugLines", "target": "@output", "shader": "debug_lines",
+      "when": { "from": "softBodyDebug" },
+      "viewport": { "mode": "frame" },
+      "state": { "blend": false, "depthTest": false, "depthWrite": false }
     }
   ]
 }

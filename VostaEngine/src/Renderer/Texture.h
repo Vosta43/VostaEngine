@@ -160,6 +160,12 @@ namespace ve {
 		// and upload every level, since a filtered pyramid is wrong for atlases.
 		virtual void setDataLevel(void* data, uint32_t size, uint32_t mip) = 0;
 
+		// Uploads `data` (one slice's tightly-packed pixels for this mip level) into
+		// a single layer, leaving every other slice untouched. The slice's dimensions
+		// follow the mip level.
+		virtual void setDataLayer(const void* data, uint32_t size, uint32_t layer,
+			uint32_t mip = 0) = 0;
+
 		// Rebuilds the chain from level 0 across every layer.
 		virtual void genMipmaps() = 0;
 	};

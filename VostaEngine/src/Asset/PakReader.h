@@ -17,9 +17,10 @@ namespace pak {
 // touches. Methods are const and internally serialised: one Reader can be shared
 // across loading threads.
 //
-// An encrypted archive resolves its content key through the key ring by the id
-// recorded in the footer. A missing or wrong key is a clean open/read failure;
-// there is no fallback to reading sealed bytes as plaintext.
+// An encrypted archive resolves its content key by the id recorded in the
+// footer: through the key ring, or through the per-package slot the packager
+// embeds in the engine binary it ships. A missing or wrong key is a clean
+// open/read failure; there is no fallback to reading sealed bytes as plaintext.
 class Reader {
 public:
 	Reader() = default;

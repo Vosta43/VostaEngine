@@ -68,6 +68,14 @@ namespace ve {
 			r.add("@mesh.position", [](const Ref<Shader>& s, const std::string& u, const UniformSourceContext& c) {
 				if (c.mesh) s->setFloat3(u, toRenderSpaceChart(c.mesh->worldPosition, *c.ctx));
 			});
+			// The chart-space sun direction; a scene with no atmosphere still has a
+			// usable "up" so a shader that multiplies by it never reads garbage.
+			r.add("@sun.direction", [](const Ref<Shader>& s, const std::string& u, const UniformSourceContext& c) {
+				const glm::vec3 dir = c.ctx->hasAtmosphere
+					? glm::normalize(c.ctx->atmosphere.sunDirection)
+					: glm::vec3(0.0f, 1.0f, 0.0f);
+				s->setFloat3(u, dir);
+			});
 			r.add("@sprite.model", [](const Ref<Shader>& s, const std::string& u, const UniformSourceContext& c) {
 				if (c.model) s->setMat4(u, *c.model);
 			});
@@ -182,11 +190,15 @@ namespace ve {
 
 		for (const auto& t : bindings.textures) {
 			if (t.target == TextureTarget::Texture2DArray) {
-				auto tex = ResourceManager::get<Texture2DArray>(t.textureHandle);
+				auto tex = t.texture
+					? std::dynamic_pointer_cast<Texture2DArray>(t.texture)
+					: ResourceManager::get<Texture2DArray>(t.textureHandle);
 				if (tex) shader->setTextureArray(t.uniformName, tex, t.unit);
 			}
 			else {
-				auto tex = ResourceManager::get<Texture2D>(t.textureHandle);
+				auto tex = t.texture
+					? std::dynamic_pointer_cast<Texture2D>(t.texture)
+					: ResourceManager::get<Texture2D>(t.textureHandle);
 				if (tex) shader->setTexture(t.uniformName, tex, t.unit);
 			}
 		}

@@ -9,7 +9,9 @@
 #include "ECSystems/ECSystemGraph.h"
 
 #include <glm.hpp>
+#include <algorithm>
 #include <typeindex>
+#include <vector>
 
 namespace ve {
 	class PhysicsWorld;
@@ -111,6 +113,20 @@ namespace ve {
             m_ecsystemGraph.removeSystem(system);
         }
 
+        // Ticked once per frame with the frame's own deltaTime, not resampled into
+        // fixed steps. The gameplay module lives here: its onUpdate renders the
+        // frame the host is about to present, so a fixed-step cadence would hold
+        // the image at 60 Hz while the host keeps presenting.
+        void addFrameSystem(const Ref<ECSystemBase>& system) {
+            m_frameSystems.push_back(system);
+        }
+
+        void removeFrameSystem(const Ref<ECSystemBase>& system) {
+            m_frameSystems.erase(
+                std::remove(m_frameSystems.begin(), m_frameSystems.end(), system),
+                m_frameSystems.end());
+        }
+
 
         EntityRegistry& getRegistry() { return m_entityRegistry; }
         const EntityRegistry& getRegistry() const { return m_entityRegistry; }
@@ -131,6 +147,7 @@ namespace ve {
         void ensurePhysicsWorld();
         void tickPhysics(float deltaTime);
         void tickFixedStep(float fixedDt);
+        void tickFrameSystems(float deltaTime);
 
         // Leftover frame time in fixed-step units; see Scene::onUpdate.
         double m_fixedAccumulator = 0.0;
@@ -147,6 +164,7 @@ namespace ve {
 
         EntityRegistry m_entityRegistry;
         ECSytemGraph m_ecsystemGraph;
+        std::vector<Ref<ECSystemBase>> m_frameSystems;
 	};
 
 

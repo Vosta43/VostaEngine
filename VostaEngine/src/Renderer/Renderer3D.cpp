@@ -47,7 +47,11 @@ namespace ve {
     }
 
     void Renderer3D::drawPickingMesh(const glm::mat4& transform, AssetHandle meshHandle, uint32_t entityID) {
-        s_pickingCommands.push_back({ transform, meshHandle, entityID });
+        s_pickingCommands.push_back({ transform, meshHandle, entityID, nullptr });
+    }
+
+    void Renderer3D::drawPickingMesh(const glm::mat4& transform, const Ref<StaticMesh>& mesh, uint32_t entityID) {
+        s_pickingCommands.push_back({ transform, INVALID_ASSET_HANDLE, entityID, mesh });
     }
 
 
@@ -104,7 +108,8 @@ namespace ve {
         s_pickingShader->setMat4("u_ViewProjection", s_viewProjection);
 
         for (const auto& cmd : s_pickingCommands) {
-            Ref<StaticMesh> mesh = ResourceManager::get<StaticMesh>(cmd.meshHandle);
+            Ref<StaticMesh> mesh = cmd.transientMesh
+                ? cmd.transientMesh : ResourceManager::get<StaticMesh>(cmd.meshHandle);
             if (!mesh) continue;
 
             float idAsFloat;

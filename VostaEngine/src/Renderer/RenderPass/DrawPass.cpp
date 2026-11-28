@@ -42,15 +42,26 @@ namespace ve {
 
 		RenderCommand::setWireframe(ctx.wireframe);
 
+		uint32_t tested = 0;
+		uint32_t drawn = 0;
+
 		for (const auto& cmd : ctx.drawMeshCommands) {
 			if ((cmd.renderLayer & m_def.draw.layerMask) == 0) continue;
+
+			++tested;
+			if (ctx.cullEnabled && cmd.boundsValid &&
+				!intersects(ctx.viewFrustum, cmd.boundsCenter, cmd.boundsExtent))
+				continue;
+			++drawn;
 
 			Ref<Material> material;
 			Ref<Shader> shader;
 			bool rvtShaderUsed = false;
 
 			if (m_def.draw.materialShader) {
-				material = ResourceManager::get<Material>(cmd.materialHandle);
+				material = cmd.transientMaterial
+					? cmd.transientMaterial
+					: ResourceManager::get<Material>(cmd.materialHandle);
 				if (!material) continue;
 
 				Ref<Shader> rvtShader = (m_def.draw.rvt && ctx.rvt && ctx.rvt->isInitialized())
@@ -67,6 +78,12 @@ namespace ve {
 			shader->bind();
 			bindPassInputs(*this, ctx, shader);
 			applyPassUniforms(*this, shader);
+
+			// LOD coloration debug view. A shader without these uniforms ignores
+			// both (setInt on a missing location is a no-op), which is what keeps
+			// custom material graphs and the terrain shader working unchanged.
+			shader->setInt("u_LodDebug", ctx.lodDebug);
+			shader->setInt("u_Lod", (int)cmd.lod);
 
 			const glm::mat4 model = renderModelMatrix(cmd, ctx);
 			const UniformSourceContext src{ &ctx, &cmd, nullptr, &model };
@@ -91,6 +108,9 @@ namespace ve {
 
 			shader->unbind();
 		}
+
+		ctx.meshCullTested = tested;
+		ctx.meshCullDrawn = drawn;
 
 		RenderCommand::setWireframe(false);
 	}

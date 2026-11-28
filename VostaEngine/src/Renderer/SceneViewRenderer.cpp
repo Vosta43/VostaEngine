@@ -1,6 +1,7 @@
 #include "vepch.h"
 #include "SceneViewRenderer.h"
 
+#include "Renderer/Culling.h"
 #include "Renderer/RenderPipeline.h"
 #include "Renderer/Shadow/ShadowCascadeCalculator.h"
 #include "Renderer/SceneRenderer.h"
@@ -72,6 +73,7 @@ void SceneViewRenderer::render(Camera& camera, const Ref<RenderPipeline>& pipeli
     ctx.totalTime      = DeltaTime::get().getCurrentTime();
     ctx.frameIndex     = camera.getFrameIndex();
     ctx.wireframe      = m_wireframe;
+    ctx.lodDebug       = m_lodDebug;
     ctx.groundGrid     = m_groundGrid;
     ctx.taaEnabled     = m_taa;
     ctx.rvtDebugView   = m_rvtDebugView;
@@ -118,6 +120,12 @@ void SceneViewRenderer::render(Camera& camera, const Ref<RenderPipeline>& pipeli
     // centre into it. cameraPosition stays a chart point for the scene queries.
     ctx.renderOrigin = ve::Vec3(ctx.planetFrame.place(ctx.cameraPosition));
     ctx.viewMatrix  = camera.getRenderViewMatrix();
+
+    // Non-jittered: the subpixel offset is meant for TAA and would make edge
+    // geometry pop in and out of the frustum frame to frame.
+    ctx.cullEnabled = m_frustumCulling;
+    if (ctx.cullEnabled)
+        ctx.viewFrustum = makeFrustum(ctx.projMatrixNoJitter * ctx.viewMatrix);
 
     // Prototype planet body: the face-indexed LOD set for this frame. Needs a real
     // radius (only an atmosphere provides one); with none the frame is flat and
@@ -202,11 +210,18 @@ void SceneViewRenderer::render(Camera& camera, const Ref<RenderPipeline>& pipeli
     ctx.drawLightCommands.clear();
     ctx.drawSpriteCommands.clear();
     ctx.drawParticleCommands.clear();
+    ctx.debugLines.clear();
+    ctx.softBodyDebug = false;
 
+    // Before the mesh pass: it claims the entities whose visual mesh the skin
+    // cache takes over, and collectAllMesh skips those.
+    m_sceneRenderer->collectSoftBodyMeshes(ctx);
     m_sceneRenderer->collectAllMesh(ctx);
+    m_sceneRenderer->collectWater(ctx);
     m_sceneRenderer->collectAllLight(ctx);
     m_sceneRenderer->collectAllSprites(ctx);
     m_sceneRenderer->collectAllParticles(ctx);
+    m_sceneRenderer->collectSoftBodyDebug(ctx);
 
     // Built and refreshed here, the single point both Play and the editor view go
     // through, so the two render paths cannot disagree about its content.
@@ -341,6 +356,9 @@ void SceneViewRenderer::render(Camera& camera, const Ref<RenderPipeline>& pipeli
     ctx.presentDiscardBackground = false;
 
     pipeline->render(ctx);
+    m_meshCull = MeshCullStats{ ctx.meshCullTested, ctx.meshCullDrawn };
+    for (int i = 0; i < MeshLodStats::kLevels; ++i)
+        m_meshLod.counts[i] = ctx.meshLodCounts[i];
     camera.endFrame();
 }
 

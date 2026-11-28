@@ -37,6 +37,45 @@ namespace ve {
             Renderer3D::init();
         }
 
+        // Chase rig: rebuild the camera pose from a named entity's live pose. The
+        // camera entity's own position is ignored (its rotation stays a local
+        // mount angle). An unmatched name falls back to the authored pose.
+        glm::mat4 followPose(Scene& scene, const CameraComponent& cam,
+                             const TransformComponent& cameraTf) {
+            EntityRegistry& registry = scene.getRegistry();
+            for (uint32_t id : registry.group<NameComponent, TransformComponent>()) {
+                if (registry.get<NameComponent>(id).name != cam.followTarget)
+                    continue;
+
+                const TransformComponent& targetTf = registry.get<TransformComponent>(id);
+                glm::quat rotation = targetTf.rotation;
+
+                // Yaw-only rig: take the target's heading, drop pitch/roll and keep
+                // the horizon level, so a tumbling or airborne body never flips the
+                // view. A nearly vertical heading has no usable yaw, so the target's
+                // full orientation stands.
+                if (cam.followYawOnly) {
+                    const glm::vec3 heading =
+                        targetTf.rotation * glm::vec3(0.0f, 0.0f, -1.0f);
+                    const glm::vec3 flat(heading.x, 0.0f, heading.z);
+                    const float flatLength = glm::length(flat);
+                    if (flatLength > 1e-4f) {
+                        const glm::vec3 forward = flat / flatLength;
+                        const glm::vec3 up(0.0f, 1.0f, 0.0f);
+                        // Column basis: X = right, Y = world up, Z = -forward.
+                        rotation = glm::quat_cast(
+                            glm::mat3(glm::cross(forward, up), up, -forward));
+                    }
+                }
+
+                glm::mat4 world = glm::mat4_cast(rotation * cameraTf.rotation);
+                world[3] = glm::vec4(
+                    glm::vec3(targetTf.position) + rotation * cam.followOffset, 1.0f);
+                return world;
+            }
+            return cameraTf.matrix();
+        }
+
     }
 
     SceneView::SceneView(const Ref<Scene>& scene, const SceneViewConfig& config)
@@ -137,14 +176,18 @@ namespace ve {
         if (!m_scene) return false;
 
         // The piloted entity, or the scene's primary when none was chosen. A
-        // stale id (entity deleted since it was picked) falls back to primary.
+        // stale id (entity deleted since it was picked, or its slot reused by a
+        // non-camera) is treated as no pick at all and falls back to primary --
+        // otherwise the viewport silently drops to the free camera while the
+        // toolbar still reports a scene camera.
+        auto& registry = m_scene->getRegistry();
         Entity entity = m_sceneCameraEntity;
         if (entity.getId() == 0xFFFFFFFFu
-            || m_scene->getEntity(entity.getId()).getId() == 0xFFFFFFFFu)
+            || !registry.has<CameraComponent>(entity)
+            || !registry.has<TransformComponent>(entity))
             entity = m_scene->getPrimaryCameraEntity();
         if (entity.getId() == 0xFFFFFFFFu) return false;
 
-        auto& registry = m_scene->getRegistry();
         if (!registry.has<CameraComponent>(entity) || !registry.has<TransformComponent>(entity))
             return false;
 
@@ -159,7 +202,8 @@ namespace ve {
         const CameraComponent& cam = m_scene->getComponent<CameraComponent>(entity);
         const TransformComponent& tf = m_scene->getComponent<TransformComponent>(entity);
 
-        camera.setWorldTransform(tf.matrix());
+        camera.setWorldTransform(cam.followTarget.empty()
+            ? tf.matrix() : followPose(*m_scene, cam, tf));
         camera.setProjectionType(cam.perspective);
         camera.setPerspectiveFov(cam.fov);
         camera.setNearPlane(cam.nearPlane);
@@ -183,6 +227,10 @@ namespace ve {
         if (m_viewRenderer) m_viewRenderer->setWireframe(wireframe);
     }
 
+    void SceneView::setLodDebug(int mode) {
+        if (m_viewRenderer) m_viewRenderer->setLodDebug(mode);
+    }
+
     void SceneView::setGroundGrid(bool groundGrid) {
         if (m_viewRenderer) m_viewRenderer->setGroundGrid(groundGrid);
     }
@@ -199,8 +247,20 @@ namespace ve {
         if (m_viewRenderer) m_viewRenderer->setShowGlobe(show);
     }
 
+    void SceneView::setFrustumCulling(bool enabled) {
+        if (m_viewRenderer) m_viewRenderer->setFrustumCulling(enabled);
+    }
+
     GlobeStats SceneView::getGlobeStats() const {
         return m_viewRenderer ? m_viewRenderer->getGlobeStats() : GlobeStats{};
+    }
+
+    MeshLodStats SceneView::getMeshLodStats() const {
+        return m_viewRenderer ? m_viewRenderer->getMeshLodStats() : MeshLodStats{};
+    }
+
+    MeshCullStats SceneView::getMeshCullStats() const {
+        return m_viewRenderer ? m_viewRenderer->getMeshCullStats() : MeshCullStats{};
     }
 
     void SceneView::handleScroll(Event& e) {

@@ -153,7 +153,9 @@ namespace ve {
         AssetManagerPanel m_assetManager;
         bool m_showAssetManager = true;
 
-        uint32_t m_selectedEntity = UINT32_MAX;
+        // Shared selection: the outliner and viewport picking write it, the
+        // properties panel and the gizmo read it.
+        EntitySelection m_selection;
 
         // Viewport-relative cursor, in the space the overlays use for picking and
         // the terrain brush ring.

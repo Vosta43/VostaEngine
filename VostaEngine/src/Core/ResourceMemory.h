@@ -18,6 +18,7 @@ namespace ve {
 	class HudAsset;
 	struct ParticleAsset;
 	struct SoundAsset;
+	struct SoftBodyCollisionAsset;
 
 	// Approximate resident cost of one resource, in bytes. Only drives eviction
 	// pressure and the stats view, so counts x stride is enough: no walking of
@@ -36,4 +37,5 @@ namespace ve {
 	size_t estimateBytes(const HudAsset& hud);
 	size_t estimateBytes(const ParticleAsset& particle);
 	size_t estimateBytes(const SoundAsset& sound);
+	size_t estimateBytes(const SoftBodyCollisionAsset& collision);
 }

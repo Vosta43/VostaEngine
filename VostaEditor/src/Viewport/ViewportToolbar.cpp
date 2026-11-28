@@ -179,6 +179,19 @@ void ViewportToolbar::onGuiRender(SceneView& view, const Ref<Scene>& scene, PieS
     ImGui::Checkbox("TAA", &m_taa);
     view.setTAAEnabled(m_taa);
 
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::Checkbox("Cull", &m_frustumCulling);
+    view.setFrustumCulling(m_frustumCulling);
+    if (m_frustumCulling) {
+        const MeshCullStats cs = view.getMeshCullStats();
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextDisabled("Meshes: %u/%u", cs.drawn, cs.tested);
+        const MeshLodStats ls = view.getMeshLodStats();
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextDisabled("LOD: %u/%u/%u/%u", ls.counts[0], ls.counts[1],
+                            ls.counts[2], ls.counts[3]);
+    }
+
     // Prototype planet body (fixed-LOD cube-sphere).
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::Checkbox("Globe", &m_showGlobe);
@@ -201,6 +214,15 @@ void ViewportToolbar::onGuiRender(SceneView& view, const Ref<Scene>& scene, PieS
         ImGui::SetNextItemWidth(130.0f);
         if (ImGui::Combo("##rvtDebug", &m_rvtDebug, kRVTViews, 4))
             view.setRVTDebugView(m_rvtDebug);
+    }
+
+    // LOD coloration: every mesh draw painted by the LOD level it indexed.
+    ImGui::SameLine(0.0f, 12.0f);
+    {
+        static const char* kLodViews[] = { "LOD: Off", "LOD: Coloration" };
+        ImGui::SetNextItemWidth(140.0f);
+        if (ImGui::Combo("##lodDebug", &m_lodDebug, kLodViews, 2))
+            view.setLodDebug(m_lodDebug);
     }
 
     // Play-in-Editor transport. Play starts a session; while live the cluster

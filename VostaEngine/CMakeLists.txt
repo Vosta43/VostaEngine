@@ -64,6 +64,7 @@ set(ENGINE_SOURCES
     src/Renderer/LayeredShaderBuilder.cpp
     src/Renderer/MaterialLayerAsset.cpp
     src/Renderer/MaterialInstance.cpp
+    src/Renderer/WaterMaterial.cpp
     src/Renderer/SingleMaterial.cpp
     src/Renderer/PipelineState.cpp
     src/Renderer/RenderCommand.cpp
@@ -80,6 +81,7 @@ set(ENGINE_SOURCES
     src/Renderer/Shader.cpp
     src/Renderer/ShaderGenerator.cpp
     src/Renderer/SplashScreen.cpp
+    src/Renderer/SoftBodySkin.cpp
     src/Renderer/StaticMesh.cpp
     src/Renderer/StorageBuffer.cpp
     src/Renderer/SubTexture2D.cpp
@@ -98,6 +100,7 @@ set(ENGINE_SOURCES
     src/Renderer/RenderPass/PresentPass.cpp
     src/Renderer/RenderPass/RVTBakePass.cpp
     src/Renderer/RenderPass/RVTDebugPass.cpp
+    src/Renderer/RenderPass/DebugLinesPass.cpp
     src/Renderer/RenderPass/VolumetricLightPass.cpp
     src/Renderer/RenderPass/ShadowPass.cpp
     src/Renderer/Shadow/ShadowCascadeCalculator.cpp
@@ -135,6 +138,9 @@ set(ENGINE_SOURCES
 
     # Physics (Jolt facade)
     src/Physics/PhysicsWorld.cpp
+    src/Physics/SoftBodyCollisionAsset.cpp
+    src/Physics/SoftBodySystem.cpp
+    src/Physics/VehicleSystem.cpp
 
     # Scene / ECS
     src/Scene/Archive.cpp
@@ -203,6 +209,7 @@ set(ENGINE_SOURCES
     src/Gui/Vellum/Widgets/Image.cpp
     src/Gui/Vellum/Widgets/InputBox.cpp
     src/Gui/Vellum/Widgets/NineGridImage.cpp
+    src/Gui/Vellum/Widgets/PanPanel.cpp
     src/Gui/Vellum/Widgets/ScrollPanel.cpp
     src/Gui/Vellum/Widgets/Slider.cpp
     src/Gui/Vellum/Widgets/Splitter.cpp
@@ -254,6 +261,9 @@ set(ENGINE_SOURCES
     thirdparty/enet/protocol.c
     thirdparty/enet/unix.c
     thirdparty/enet/win32.c
+    thirdparty/meshoptimizer/indexgenerator.cpp
+    thirdparty/meshoptimizer/simplifier.cpp
+    thirdparty/meshoptimizer/vcacheoptimizer.cpp
     # zstd: compression only for the packager (no dictBuilder / legacy)
     thirdparty/zstd-dev/lib/common/debug.c
     thirdparty/zstd-dev/lib/common/entropy_common.c
@@ -368,6 +378,7 @@ target_include_directories(VostaEngine
         ${ENGINE_ROOT}/thirdparty/zstd-dev/lib
         ${ENGINE_ROOT}/thirdparty/Monocypher
         ${ENGINE_ROOT}/thirdparty/enet
+        ${ENGINE_ROOT}/thirdparty/meshoptimizer
 )
 
 # ── GLFW (pre-built binary, vendored) ───────────────────────────────────
@@ -433,6 +444,9 @@ set_source_files_properties(
     thirdparty/enet/protocol.c
     thirdparty/enet/unix.c
     thirdparty/enet/win32.c
+    thirdparty/meshoptimizer/indexgenerator.cpp
+    thirdparty/meshoptimizer/simplifier.cpp
+    thirdparty/meshoptimizer/vcacheoptimizer.cpp
     PROPERTIES
         SKIP_PRECOMPILE_HEADERS ON
 )

@@ -7,7 +7,7 @@
 
 namespace ve {
 
-    OpenGLStaticMesh::OpenGLStaticMesh(Ref<StaticMeshResource> resource) {
+    OpenGLStaticMesh::OpenGLStaticMesh(Ref<StaticMeshResource> resource, BufferUsage usage) {
         if (!resource || resource->vertexBuffer.empty()) {
             VE_CORE_ERROR_PRINT("Failed to create OpenGLStaticMesh");
             return;
@@ -26,11 +26,18 @@ namespace ve {
 
         m_vertexArray = VertexArray::create();
 
-        // VBO
-        Ref<VertexBuffer> vbo = VertexBuffer::create(
-            reinterpret_cast<float*>(resource->vertexBuffer.data()),
-            static_cast<uint32_t>(resource->vertexBuffer.size() * sizeof(Vertex))
-        );
+        // VBO. A rewritable usage is allocated empty and filled by setData; the
+        // float-array overload is hard-wired to Static.
+        const uint32_t vertexBytes =
+            static_cast<uint32_t>(resource->vertexBuffer.size() * sizeof(Vertex));
+        if (usage == BufferUsage::Static) {
+            m_vertexBuffer = VertexBuffer::create(
+                reinterpret_cast<float*>(resource->vertexBuffer.data()), vertexBytes);
+        }
+        else {
+            m_vertexBuffer = VertexBuffer::create(vertexBytes, usage);
+            m_vertexBuffer->setData(resource->vertexBuffer.data(), vertexBytes);
+        }
 
         BufferLayout layout = {
             { ShaderDataType::Float3, "a_Position" },
@@ -38,8 +45,8 @@ namespace ve {
             { ShaderDataType::Float3, "a_Normal"   },
             { ShaderDataType::Float3, "a_Tangent"  },
         };
-        vbo->setLayout(layout);
-        m_vertexArray->addVertexBuffer(vbo);
+        m_vertexBuffer->setLayout(layout);
+        m_vertexArray->addVertexBuffer(m_vertexBuffer);
 
         // IBOFailed to open OBJ file
         if (!resource->indexBuffer.empty()) {
@@ -93,6 +100,12 @@ namespace ve {
             glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT,
                 (void*)(startIndex * sizeof(uint32_t)));
         }
+    }
+
+    void OpenGLStaticMesh::updateVertices(const void* data, uint32_t byteSize) {
+        if (!m_vertexBuffer || !data || byteSize == 0)
+            return;
+        m_vertexBuffer->setSubData(data, byteSize, 0);
     }
 
 }

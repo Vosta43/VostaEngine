@@ -146,6 +146,11 @@ namespace ve {
 		bool         hasDraw = false;
 		ConditionDef when;
 		bool         hasCondition = false;
+		// Another framebuffer whose depth is copied into this pass's target right
+		// before it runs. A transparent pass drawing after the lighting pass reads
+		// the scene depth the geometry pass wrote, not one of its own. Both targets
+		// must carry the same depth format.
+		std::string  depthFrom;
 	};
 
 	// The whole pipeline as data. Pass execution order == passes order.

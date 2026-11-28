@@ -13,6 +13,7 @@ namespace ve {
 
     std::unordered_map<uint32_t, ThumbnailRenderer::CachedThumbnail> ThumbnailRenderer::s_cache;
     std::unordered_map<uint32_t, ThumbnailRenderer::CachedThumbnail> ThumbnailRenderer::s_meshCache;
+    std::unordered_map<uint32_t, ThumbnailRenderer::CachedThumbnail> ThumbnailRenderer::s_transientMeshCache;
 
     // Without hasAtmosphere the HDR pass never writes u_Exposure (or the sun
     // direction), so the PBR shader's "finalColor *= u_Exposure" collapses to
@@ -106,17 +107,9 @@ namespace ve {
         return result;
     }
 
-    Ref<Texture2D> ThumbnailRenderer::getStaticMeshThumbnail(AssetHandle staticMeshHandle)
+    ThumbnailRenderer::CachedThumbnail ThumbnailRenderer::renderMeshThumbnail(
+        const Ref<StaticMesh>& staticMesh)
     {
-        // Check cache
-        auto it = s_meshCache.find(staticMeshHandle.index());
-        if (it != s_meshCache.end()) {
-            return it->second.texture;
-        }
-
-        auto staticMesh = ResourceManager::get<StaticMesh>(staticMeshHandle);
-        if (!staticMesh) return nullptr;
-
         // Submeshes without a valid material fall back to the built-in default.
         const AssetHandle s_defaultMatHandle = BuiltinResources::getDefaultMaterial();
 
@@ -146,12 +139,14 @@ namespace ve {
         ctx.viewPortWidth = 512;
         ctx.viewPortHeight = 512;
 
-        // One draw command per submesh
+        // One draw command per submesh. The mesh is carried by reference, so a
+        // caller-owned mesh needs no registry entry.
         if (!submeshes.empty()) {
             for (auto& sub : submeshes) {
                 DrawMeshCommand cmd;
-                cmd.meshHandle = staticMeshHandle;
-                cmd.materialHandle = sub.materialHandle.isValid() ? sub.materialHandle : s_defaultMatHandle;
+                cmd.transientMesh = staticMesh;
+                cmd.transientMaterial = ResourceManager::get<Material>(
+                    sub.materialHandle.isValid() ? sub.materialHandle : s_defaultMatHandle);
                 cmd.transform = glm::mat4(1.0f);
                 cmd.startIndex = sub.firstIndex;
                 cmd.indexCount = sub.indexCount;
@@ -160,8 +155,8 @@ namespace ve {
         } else {
             // No submeshes — draw entire mesh as one piece
             DrawMeshCommand cmd;
-            cmd.meshHandle = staticMeshHandle;
-            cmd.materialHandle = s_defaultMatHandle;
+            cmd.transientMesh = staticMesh;
+            cmd.transientMaterial = ResourceManager::get<Material>(s_defaultMatHandle);
             cmd.transform = glm::mat4(1.0f);
             cmd.startIndex = 0;
             cmd.indexCount = 0;
@@ -186,11 +181,51 @@ namespace ve {
 
         ppl.render(ctx);
 
-        // Store in cache
-        Ref<Texture2D> result = outputFBO->getColorTexture(0);
-        s_meshCache[staticMeshHandle.index()] = { result, outputFBO };
-
+        CachedThumbnail result;
+        result.texture = outputFBO->getColorTexture(0);
+        result.owner = outputFBO;
+        result.source = staticMesh;
         return result;
+    }
+
+    Ref<Texture2D> ThumbnailRenderer::getStaticMeshThumbnail(AssetHandle staticMeshHandle)
+    {
+        // Check cache
+        auto it = s_meshCache.find(staticMeshHandle.index());
+        if (it != s_meshCache.end()) {
+            return it->second.texture;
+        }
+
+        auto staticMesh = ResourceManager::get<StaticMesh>(staticMeshHandle);
+        if (!staticMesh) return nullptr;
+
+        // Store in cache
+        s_meshCache[staticMeshHandle.index()] = renderMeshThumbnail(staticMesh);
+
+        return s_meshCache[staticMeshHandle.index()].texture;
+    }
+
+    Ref<Texture2D> ThumbnailRenderer::getStaticMeshThumbnail(const Ref<StaticMesh>& staticMesh)
+    {
+        if (!staticMesh) return nullptr;
+
+        // Keyed by object identity: pointer reuse is guarded by the weak source
+        // check below, so a rebuilt mesh (new object) re-bakes instead of showing
+        // the previous geometry.
+        const uint32_t key = static_cast<uint32_t>(
+            reinterpret_cast<uintptr_t>(staticMesh.get()) >> 4);
+
+        auto it = s_transientMeshCache.find(key);
+        if (it != s_transientMeshCache.end() && it->second.source.lock() == staticMesh)
+            return it->second.texture;
+
+        // A rebuilt mesh has a new identity; each one leaves its old entry behind.
+        // Bound the map rather than let repeated regenerations pile up FBOs.
+        if (s_transientMeshCache.size() > 32)
+            s_transientMeshCache.clear();
+
+        s_transientMeshCache[key] = renderMeshThumbnail(staticMesh);
+        return s_transientMeshCache[key].texture;
     }
 
     void ThumbnailRenderer::bakeAllLoaded()

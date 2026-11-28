@@ -52,6 +52,11 @@ namespace ve::vellum {
 
 		TextureId textureId() const { return m_id; }
 
+		// The atlas texture, for callers that draw glyphs outside the Vellum tree.
+		// Defined out of line so the dllexport class emits and exports it even when
+		// nothing inside the DLL uses it.
+		Texture2D* texture() const;
+
 		const Glyph* find(const Key& key) const;
 
 		// Packs `coverage` (w x h, 8-bit) and returns the stored entry. A null or

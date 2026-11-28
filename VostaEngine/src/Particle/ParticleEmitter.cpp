@@ -65,6 +65,10 @@ namespace ve {
 		return true;
 	}
 
+	void ParticleEmitterInstance::setRandomSeed(uint64_t seed) {
+		m_rng = seed;
+	}
+
 	void ParticleEmitterInstance::tick(float dt) {
 		if (!m_compiled)
 			return;

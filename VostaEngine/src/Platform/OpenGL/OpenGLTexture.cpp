@@ -603,6 +603,17 @@ namespace ve {
                             dataFormat, textureFormatToOpenGLType(m_format), data);
     }
 
+    void OpenGLTexture2DArray::setDataLayer(const void* data, uint32_t size, uint32_t layer,
+                                            uint32_t mip) {
+        GLenum internalFormat, dataFormat;
+        textureFormatToOpenGL(m_format, internalFormat, dataFormat);
+        const uint32_t w = math::max(1u, m_width >> mip);
+        const uint32_t h = math::max(1u, m_height >> mip);
+        glTextureSubImage3D(m_rendererId, (GLint)mip, 0, 0, (GLint)layer, w, h, 1,
+                            dataFormat, textureFormatToOpenGLType(m_format),
+                            const_cast<void*>(data));
+    }
+
     void OpenGLTexture2DArray::bind(uint32_t slot) const {
         glActiveTexture(GL_TEXTURE0 + slot);
         glBindTexture(GL_TEXTURE_2D_ARRAY, m_rendererId);

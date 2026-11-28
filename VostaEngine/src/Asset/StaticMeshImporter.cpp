@@ -11,10 +11,12 @@
 #include "Utils.h"
 
 #include "ufbx.h"
+#include "meshoptimizer.h"
 
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <algorithm>
 #include <cmath>
 #include <array>
 #include <unordered_map>
@@ -36,6 +38,187 @@ namespace ve {
     }
     static std::string toStdString(const ufbx_string& s) {
         return s.data ? std::string(s.data, s.length) : std::string();
+    }
+
+    // Baked LOD ladder. Ratios are hard caps on the index count, the errors are
+    // caps on the deformation the simplifier may introduce; with both set, a
+    // level stops at whichever comes first.
+    static constexpr int   kLodLevels = 4;
+    static constexpr float kLodRatios[kLodLevels]      = { 1.0f, 0.5f, 0.25f, 0.12f };
+    static constexpr float kLodTargetErrors[kLodLevels] = { 0.0f, 0.002f, 0.01f, 0.04f };
+
+    // Merge vertices that agree on position, UV and normal. The importer emits
+    // three fresh vertices per triangle, so without this no two triangles share a
+    // vertex and the simplifier has no edge to collapse. Tangents stay out of the
+    // key: they are derived per vertex from the UV gradient, so neighbours that
+    // should weld disagree on them by construction -- hashing them leaves the mesh
+    // fully unwelded, which also turns every edge into a locked border for the
+    // LOD bake.
+    static void weldVertices(std::vector<Vertex>& vertices, std::vector<int>& indices) {
+        const size_t vertexCount = vertices.size();
+        const size_t indexCount = indices.size();
+        if (vertexCount == 0 || indexCount == 0)
+            return;
+
+        std::vector<uint32_t> src(static_cast<size_t>(indexCount));
+        for (size_t i = 0; i < indexCount; ++i)
+            src[i] = static_cast<uint32_t>(indices[i]);
+
+        const meshopt_Stream streams[3] = {
+            { &vertices[0].position, sizeof(float) * 3, sizeof(Vertex) },
+            { &vertices[0].uv,       sizeof(float) * 2, sizeof(Vertex) },
+            { &vertices[0].normal,   sizeof(float) * 3, sizeof(Vertex) },
+        };
+        std::vector<uint32_t> remap(vertexCount);
+        const size_t unique = meshopt_generateVertexRemapMulti(
+            remap.data(), src.data(), indexCount, vertexCount, streams, 3);
+
+        std::vector<Vertex> welded(unique);
+        meshopt_remapVertexBuffer(welded.data(), vertices.data(), vertexCount,
+                                  sizeof(Vertex), remap.data());
+        meshopt_remapIndexBuffer(src.data(), src.data(), indexCount, remap.data());
+
+        vertices = std::move(welded);
+        for (size_t i = 0; i < indexCount; ++i)
+            indices[i] = static_cast<int>(src[i]);
+
+        VE_CORE_INFO_PRINT("Weld: %zu -> %zu vertices", vertexCount, unique);
+    }
+
+    // Per-vertex tangents from the UV gradient (required for normal mapping).
+    // Accumulate then normalize, so this has to run after welding: a welded vertex
+    // must see every triangle that shares it. Vertices with no usable UV gradient
+    // get any basis perpendicular to the normal.
+    static void computeTangents(std::vector<Vertex>& vertices, const std::vector<int>& indices) {
+        for (auto& v : vertices)
+            v.tangent = glm::vec3(0.0f);
+
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const uint32_t i0 = static_cast<uint32_t>(indices[i]);
+            const uint32_t i1 = static_cast<uint32_t>(indices[i + 1]);
+            const uint32_t i2 = static_cast<uint32_t>(indices[i + 2]);
+
+            Vertex& v0 = vertices[i0];
+            Vertex& v1 = vertices[i1];
+            Vertex& v2 = vertices[i2];
+
+            const glm::vec3 e1 = v1.position - v0.position;
+            const glm::vec3 e2 = v2.position - v0.position;
+
+            const float du1 = v1.uv.x - v0.uv.x;
+            const float du2 = v2.uv.x - v0.uv.x;
+            const float dv1 = v1.uv.y - v0.uv.y;
+            const float dv2 = v2.uv.y - v0.uv.y;
+
+            const float r = du1 * dv2 - du2 * dv1;
+            if (std::abs(r) < 1e-8f) continue;
+
+            const glm::vec3 tangent = (e1 * dv2 - e2 * dv1) / r;
+
+            v0.tangent += tangent;
+            v1.tangent += tangent;
+            v2.tangent += tangent;
+        }
+
+        for (auto& v : vertices) {
+            if (glm::length(v.tangent) > 1e-8f) {
+                v.tangent = glm::normalize(v.tangent);
+            } else {
+                // No usable UV gradient (missing or degenerate UVs). Build any
+                // basis perpendicular to the normal rather than a fixed +X: on
+                // surfaces facing +/-X that vector is parallel to the normal,
+                // Gram-Schmidt in the shader then collapses to zero and the
+                // tangent -- and every shaded normal with it -- becomes NaN.
+                glm::vec3 n = v.normal;
+                const float nLen = glm::length(n);
+                n = (nLen > 1e-8f) ? n / nLen : glm::vec3(0.0f, 1.0f, 0.0f);
+                const glm::vec3 helper = (std::abs(n.y) < 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f)
+                                                                 : glm::vec3(1.0f, 0.0f, 0.0f);
+                v.tangent = glm::cross(helper, n);
+                const float tLen = glm::length(v.tangent);
+                v.tangent = (tLen > 1e-8f) ? v.tangent / tLen : glm::vec3(1.0f, 0.0f, 0.0f);
+            }
+        }
+    }
+
+    // Bake the LOD ladder for every sub-mesh, appending each level's indices after
+    // the LOD0 block. Sub-meshes are simplified independently, so their shared
+    // borders are locked (meshopt_SimplifyLockBorder) to keep the border polyline
+    // identical across levels -- otherwise two touching sub-meshes would crack
+    // apart as soon as they switched LOD.
+    static void bakeLods(const std::vector<Vertex>& vertices, std::vector<int>& indices,
+                         std::vector<SubMeshResource>& subMeshes) {
+        const size_t vertexCount = vertices.size();
+        if (vertexCount == 0 || indices.empty())
+            return;
+
+        const float meshScale = meshopt_simplifyScale(&vertices[0].position.x, vertexCount,
+                                                      sizeof(Vertex));
+        const size_t lod0End = indices.size();
+        std::vector<uint32_t> lodIndices;
+        std::vector<uint32_t> scratch;
+
+        for (auto& sub : subMeshes) {
+            sub.lods.clear();
+            sub.lods.push_back(LodRange{ sub.firstIndex, sub.indexCount, 0.0f });
+
+            // Too small to simplify, or a range that does not fit the index buffer:
+            // every level repeats LOD0.
+            const bool usable = sub.indexCount >= 6 && sub.firstIndex <= indices.size()
+                                && sub.indexCount <= indices.size() - sub.firstIndex;
+            if (!usable) {
+                const LodRange only = sub.lods.back();
+                for (int lod = 1; lod < kLodLevels; ++lod)
+                    sub.lods.push_back(only);
+                continue;
+            }
+
+            std::vector<uint32_t> src(sub.indexCount);
+            for (uint32_t i = 0; i < sub.indexCount; ++i)
+                src[i] = static_cast<uint32_t>(indices[sub.firstIndex + i]);
+            scratch.resize(src.size());
+
+            for (int lod = 1; lod < kLodLevels; ++lod) {
+                const size_t target = std::max<size_t>(
+                    3, static_cast<size_t>(sub.indexCount * kLodRatios[lod]) / 3 * 3);
+                float resultError = 0.0f;
+                const size_t outCount = meshopt_simplify(
+                    scratch.data(), src.data(), src.size(),
+                    &vertices[0].position.x, vertexCount, sizeof(Vertex),
+                    target, kLodTargetErrors[lod], meshopt_SimplifyLockBorder, &resultError);
+
+                // No progress (fully locked, or already at the error cap): repeat
+                // the previous level so every sub-mesh keeps one range per level.
+                if (outCount < 3 || outCount >= sub.lods.back().indexCount) {
+                    const LodRange previous = sub.lods.back();
+                    sub.lods.push_back(previous);
+                    continue;
+                }
+
+                meshopt_optimizeVertexCache(scratch.data(), scratch.data(), outCount,
+                                            vertexCount);
+
+                LodRange range;
+                range.firstIndex = static_cast<uint32_t>(lod0End + lodIndices.size());
+                range.indexCount = static_cast<uint32_t>(outCount);
+                range.errorWorld = resultError * meshScale;
+                sub.lods.push_back(range);
+                lodIndices.insert(lodIndices.end(), scratch.begin(),
+                                  scratch.begin() + outCount);
+            }
+        }
+
+        indices.insert(indices.end(), lodIndices.begin(), lodIndices.end());
+
+        // One line per bake: identical totals across levels mean nothing collapsed
+        // (an unwelded mesh locks every edge), which is otherwise invisible.
+        size_t lodTotals[kLodLevels] = {};
+        for (const auto& sub : subMeshes) {
+            for (int lod = 0; lod < kLodLevels && static_cast<size_t>(lod) < sub.lods.size(); ++lod)
+                lodTotals[lod] += sub.lods[lod].indexCount;
+        }
+        VE_CORE_INFO_PRINT("LOD ladder indices: %zu / %zu / %zu / %zu",
+            lodTotals[0], lodTotals[1], lodTotals[2], lodTotals[3]);
     }
 
     // Group triangles by material, emit vertices/indices/sub-meshes, and derive
@@ -82,60 +265,101 @@ namespace ve {
             sortedSubMeshes.push_back(sub);
         }
 
-        // Compute tangents from UV gradients (required for normal mapping).
-        // Standard algorithm: for each triangle, solve for the tangent direction
-        // from the vertex positions and UV deltas, then average per-vertex.
-        for (size_t i = 0; i < sortedIndices.size(); i += 3) {
-            uint32_t i0 = sortedIndices[i];
-            uint32_t i1 = sortedIndices[i + 1];
-            uint32_t i2 = sortedIndices[i + 2];
-
-            Vertex& v0 = sortedVertices[i0];
-            Vertex& v1 = sortedVertices[i1];
-            Vertex& v2 = sortedVertices[i2];
-
-            glm::vec3 e1 = v1.position - v0.position;
-            glm::vec3 e2 = v2.position - v0.position;
-
-            float du1 = v1.uv.x - v0.uv.x;
-            float du2 = v2.uv.x - v0.uv.x;
-            float dv1 = v1.uv.y - v0.uv.y;
-            float dv2 = v2.uv.y - v0.uv.y;
-
-            float r = du1 * dv2 - du2 * dv1;
-            if (std::abs(r) < 1e-8f) continue;
-
-            glm::vec3 tangent = (e1 * dv2 - e2 * dv1) / r;
-
-            v0.tangent += tangent;
-            v1.tangent += tangent;
-            v2.tangent += tangent;
-        }
-
-        // Normalize accumulated tangents; assign a default for degenerate UVs.
-        for (auto& v : sortedVertices) {
-            if (glm::length(v.tangent) > 1e-8f) {
-                v.tangent = glm::normalize(v.tangent);
-            } else {
-                // No usable UV gradient (missing or degenerate UVs). Build any
-                // basis perpendicular to the normal rather than a fixed +X: on
-                // surfaces facing +/-X that vector is parallel to the normal,
-                // Gram-Schmidt in the shader then collapses to zero and the
-                // tangent -- and every shaded normal with it -- becomes NaN.
-                glm::vec3 n = v.normal;
-                float nLen = glm::length(n);
-                n = (nLen > 1e-8f) ? n / nLen : glm::vec3(0.0f, 1.0f, 0.0f);
-                const glm::vec3 helper = (std::abs(n.y) < 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f)
-                                                                 : glm::vec3(1.0f, 0.0f, 0.0f);
-                v.tangent = glm::cross(helper, n);
-                const float tLen = glm::length(v.tangent);
-                v.tangent = (tLen > 1e-8f) ? v.tangent / tLen : glm::vec3(1.0f, 0.0f, 0.0f);
-            }
-        }
+        // Weld before the tangent pass: tangents are accumulated per vertex, so a
+        // welded vertex must be one that several triangles actually share.
+        weldVertices(sortedVertices, sortedIndices);
+        computeTangents(sortedVertices, sortedIndices);
+        bakeLods(sortedVertices, sortedIndices, sortedSubMeshes);
 
         resource.vertexBuffer = std::move(sortedVertices);
         resource.indexBuffer = std::move(sortedIndices);
         resource.subMeshes = std::move(sortedSubMeshes);
+    }
+
+    void StaticMeshImporter::rebake(StaticMeshResource& resource) {
+        if (resource.vertexBuffer.empty() || resource.indexBuffer.empty())
+            return;
+
+        // The ladder is appended after the LOD0 block and references the vertex
+        // buffer as it was before the weld, so it goes first; bakeLods appends a
+        // fresh one.
+        size_t lod0End = 0;
+        for (const auto& sub : resource.subMeshes) {
+            lod0End = std::max<size_t>(lod0End,
+                static_cast<size_t>(sub.firstIndex) + sub.indexCount);
+        }
+        if (lod0End > 0 && lod0End < resource.indexBuffer.size())
+            resource.indexBuffer.resize(lod0End);
+
+        weldVertices(resource.vertexBuffer, resource.indexBuffer);
+        computeTangents(resource.vertexBuffer, resource.indexBuffer);
+        bakeLods(resource.vertexBuffer, resource.indexBuffer, resource.subMeshes);
+    }
+
+    bool StaticMeshImporter::bakeDeformMesh(const StaticMeshResource& source, int lodLevel,
+                                            const std::string& outPath) {
+        if (source.vertexBuffer.empty() || source.subMeshes.empty() || outPath.empty())
+            return false;
+
+        const int level = std::max(lodLevel, 0);
+        std::vector<uint32_t> levelIndices;
+        std::vector<SubMeshResource> subMeshes;
+        for (const auto& sub : source.subMeshes) {
+            LodRange range{ sub.firstIndex, sub.indexCount, 0.0f };
+            if (!sub.lods.empty()) {
+                range = sub.lods[std::min<size_t>(static_cast<size_t>(level),
+                                                  sub.lods.size() - 1)];
+            }
+            if (range.indexCount == 0
+                || range.firstIndex > source.indexBuffer.size()
+                || range.indexCount > source.indexBuffer.size() - range.firstIndex) {
+                continue;
+            }
+
+            SubMeshResource out;
+            out.name = sub.name;
+            out.materialPath = sub.materialPath;
+            out.firstIndex = static_cast<uint32_t>(levelIndices.size());
+            out.indexCount = range.indexCount;
+            levelIndices.insert(levelIndices.end(),
+                source.indexBuffer.begin() + range.firstIndex,
+                source.indexBuffer.begin() + range.firstIndex + range.indexCount);
+            subMeshes.push_back(std::move(out));
+        }
+        if (levelIndices.empty())
+            return false;
+
+        // Keep only the vertices the level references, renumbered in first-use
+        // order. The source is welded, so no two surviving vertices duplicate an
+        // attribute set. (The vendored meshoptimizer is a subset without
+        // vfetchoptimizer.cpp, hence remap + remapVertexBuffer instead of
+        // meshopt_optimizeVertexFetch.)
+        std::vector<uint32_t> remap(source.vertexBuffer.size());
+        const size_t used = meshopt_generateVertexRemap(
+            remap.data(), levelIndices.data(), levelIndices.size(),
+            source.vertexBuffer.data(), source.vertexBuffer.size(), sizeof(Vertex));
+        meshopt_remapIndexBuffer(levelIndices.data(), levelIndices.data(),
+                                 levelIndices.size(), remap.data());
+        std::vector<Vertex> compact(used);
+        meshopt_remapVertexBuffer(compact.data(), source.vertexBuffer.data(),
+                                  source.vertexBuffer.size(), sizeof(Vertex),
+                                  remap.data());
+
+        Ref<StaticMeshResource> resource = CreateRef<StaticMeshResource>();
+        resource->vertexBuffer = std::move(compact);
+        resource->indexBuffer.assign(levelIndices.begin(), levelIndices.end());
+        resource->subMeshes = std::move(subMeshes);
+        for (auto& sub : resource->subMeshes)
+            sub.lods.push_back(LodRange{ sub.firstIndex, sub.indexCount, 0.0f });
+        // Ladder baked here too: loadFromAsset rebuilds any asset that arrives
+        // without one, and that write-back inside the first load is a visible
+        // hitch.
+        bakeLods(resource->vertexBuffer, resource->indexBuffer, resource->subMeshes);
+
+        VE_CORE_INFO_PRINT("Deform mesh (LOD%d): %zu of %zu vertices, %zu indices -> %s",
+            level, resource->vertexBuffer.size(), source.vertexBuffer.size(),
+            resource->indexBuffer.size(), outPath.c_str());
+        return saveToAsset(resource, outPath);
     }
 
     struct MtlData {
@@ -174,9 +398,9 @@ namespace ve {
     static std::string makeMaterialName(const std::string& objFilePath, const std::string& materialName) {
         std::filesystem::path p(objFilePath);
         std::string stem = p.stem().string();  // "car"
-        // Next to the mesh, not the process cwd: materials used to land in the
-        // repo root because this was a bare name.
-        return (p.parent_path() / (stem + "_" + materialName)).string();  // .../car_body_paint
+        // In a material/ folder next to the mesh, not the process cwd: materials
+        // used to land in the repo root because this was a bare name.
+        return (p.parent_path() / "material" / (stem + "_" + materialName)).string();
     }
 
     // Minimal trim: removes leading and trailing whitespace in-place.
@@ -481,21 +705,29 @@ namespace ve {
 
         buildGeometry(*resource, triangles);
 
-        // Create materials for each sub-mesh, mapping MTL properties to engine PBR material.
+        // One shared engine material per usemtl name. A material file that already
+        // exists is authored content and is never overwritten by MTL defaults.
+        std::unordered_map<std::string, AssetHandle> materialHandles;
         for (auto& sub : resource->subMeshes) {
-            // sub.name is "ObjectName|MaterialName" (or just "MaterialName" if no 'o' token).
-            // Extract the raw material name for MTL lookup.
-            std::string rawMtlName = sub.name;
-            
-            auto pipePos = rawMtlName.find(':');
-            if (pipePos != std::string::npos) {
-                rawMtlName = rawMtlName.substr(pipePos + 1);
+            // sub.name is "<object>:<usemtl>", or just "<usemtl>" without an 'o'
+            // token. Object names may contain ':' themselves, so the material is
+            // the segment after the LAST colon.
+            const auto colon = sub.name.rfind(':');
+            const std::string rawMtlName =
+                colon == std::string::npos ? sub.name : sub.name.substr(colon + 1);
+
+            auto cached = materialHandles.find(rawMtlName);
+            if (cached != materialHandles.end()) {
+                sub.materialHandle = cached->second;
+                continue;
             }
 
-            std::string uniqueMaterialName = makeMaterialName(filePath, rawMtlName);
-            AssetHandle matHandle = ResourceManager::store<Material>(uniqueMaterialName);
+            const std::string materialKey = makeMaterialName(filePath, rawMtlName);
+            const std::string assetPath = toAbsolute(materialKey) + ".veasset";
+            const bool authored = std::filesystem::exists(assetPath);
 
-            if (matHandle != INVALID_ASSET_HANDLE) {
+            AssetHandle matHandle = ResourceManager::store<Material>(materialKey);
+            if (matHandle != INVALID_ASSET_HANDLE && !authored) {
                 // Imported materials are always single-surface PBR.
                 auto material = std::dynamic_pointer_cast<SingleMaterial>(ResourceManager::get<Material>(matHandle));
 
@@ -524,24 +756,21 @@ namespace ve {
                     material->emissiveColor = mtl.Ke;
                 }
 
-                // Persist populated material to .veasset.
+                // Persist the populated material.
                 if (material) {
-                    TextArchive ar(toAbsolute(material->name), ArchiveMode::write);
+                    TextArchive ar(assetPath, ArchiveMode::write);
                     if (ar.isGood()) {
                         material->serialize(ar);
                     }
                 }
-
-                sub.materialHandle = matHandle;
             }
 
-            VE_CORE_INFO_PRINT("subMesh '%s' -> rawMtlName='%s'", sub.name.c_str(), rawMtlName.c_str());
-            auto it = mtlMaterials.find(rawMtlName);
-            if (it != mtlMaterials.end()) {
-                VE_CORE_INFO_PRINT("  -> FOUND, Kd=(%.2f,%.2f,%.2f)", it->second.Kd.x, it->second.Kd.y, it->second.Kd.z);
-            }
-            else {
-                VE_CORE_WARN_PRINT("  -> NOT FOUND in MTL map!");
+            materialHandles.emplace(rawMtlName, matHandle);
+            sub.materialHandle = matHandle;
+
+            if (matHandle == INVALID_ASSET_HANDLE) {
+                VE_CORE_WARN_PRINT("subMesh '%s': could not create material '%s'",
+                    sub.name.c_str(), rawMtlName.c_str());
             }
         }
 
@@ -717,22 +946,28 @@ namespace ve {
 
         buildGeometry(*resource, triangles);
 
-        // One engine material per sub-mesh, mapped from the ufbx material.
+        // One engine material per sub-mesh, mapped from the ufbx material. An
+        // existing material file is authored content and is left untouched.
         std::filesystem::path meshDir = std::filesystem::path(filePath).parent_path();
         for (auto& sub : resource->subMeshes) {
             std::string uniqueMaterialName = makeMaterialName(filePath, sub.name);
+            const std::string assetPath = toAbsolute(uniqueMaterialName) + ".veasset";
+            const bool authored = std::filesystem::exists(assetPath);
+
             AssetHandle matHandle = ResourceManager::store<Material>(uniqueMaterialName);
             if (matHandle == INVALID_ASSET_HANDLE) continue;
 
-            auto material = std::dynamic_pointer_cast<SingleMaterial>(ResourceManager::get<Material>(matHandle));
-            if (material) {
-                auto it = materialByName.find(sub.name);
-                if (it != materialByName.end())
-                    applyFbxMaterial(*material, *it->second, meshDir);
+            if (!authored) {
+                auto material = std::dynamic_pointer_cast<SingleMaterial>(ResourceManager::get<Material>(matHandle));
+                if (material) {
+                    auto it = materialByName.find(sub.name);
+                    if (it != materialByName.end())
+                        applyFbxMaterial(*material, *it->second, meshDir);
 
-                TextArchive ar(toAbsolute(material->name), ArchiveMode::write);
-                if (ar.isGood())
-                    material->serialize(ar);
+                    TextArchive ar(assetPath, ArchiveMode::write);
+                    if (ar.isGood())
+                        material->serialize(ar);
+                }
             }
             sub.materialHandle = matHandle;
         }
@@ -797,18 +1032,20 @@ namespace ve {
 
     // --- Baked mesh asset (.veasset, binary) -------------------------------
     //
-    // Layout:
-    //   [string] "staticmesh"
+    // Layout ("staticmesh2"):
+    //   [string] "staticmesh2"
     //   [int32]  vertexCount, indexCount, submeshCount
     //   [bytes]  vertexCount * sizeof(Vertex)
-    //   [bytes]  indexCount  * sizeof(int)
+    //   [bytes]  indexCount  * sizeof(int)   (LOD0 block first, then every LOD's)
     //   per submesh: [string] name, [int32] firstIndex, [int32] indexCount,
-    //                [string] materialPath ("" when unassigned)
+    //                [string] materialPath ("" when unassigned), [int32] lodCount,
+    //                lodCount x ([int32] firstIndex, [int32] indexCount, [float] errorWorld)
     //
+    // "staticmesh" (v1, no LOD ladder) still loads; such a mesh draws LOD0 only.
     // Material handles travel as asset paths and are re-stored on load.
 
     void StaticMeshResource::serialize(Archive& ar) const {
-        ar << std::string("staticmesh");
+        ar << std::string("staticmesh2");
         ar << static_cast<int32_t>(vertexBuffer.size());
         ar << static_cast<int32_t>(indexBuffer.size());
         ar << static_cast<int32_t>(subMeshes.size());
@@ -819,17 +1056,30 @@ namespace ve {
             ar.writeBytes(indexBuffer.data(), indexBuffer.size() * sizeof(int));
 
         for (const auto& sub : subMeshes) {
+            // A resource read back from an asset holds the path, not a handle;
+            // prefer it so a re-save does not drop the material.
+            const std::string materialPath = sub.materialHandle.isValid()
+                ? ResourceManager::getPath<Material>(sub.materialHandle)
+                : sub.materialPath;
             ar << sub.name;
             ar << static_cast<int32_t>(sub.firstIndex);
             ar << static_cast<int32_t>(sub.indexCount);
-            ar << ResourceManager::getPath<Material>(sub.materialHandle);
+            ar << materialPath;
+
+            ar << static_cast<int32_t>(sub.lods.size());
+            for (const auto& lod : sub.lods) {
+                ar << static_cast<int32_t>(lod.firstIndex);
+                ar << static_cast<int32_t>(lod.indexCount);
+                ar << lod.errorWorld;
+            }
         }
     }
 
     bool StaticMeshResource::deserialize(Archive& ar) {
         std::string token;
         ar >> token;
-        if (token != "staticmesh") {
+        const bool hasLods = token == "staticmesh2";
+        if (!hasLods && token != "staticmesh") {
             VE_CORE_ERROR_PRINT("Not a static mesh asset (token='%s')", token.c_str());
             return false;
         }
@@ -856,6 +1106,21 @@ namespace ve {
             sub.indexCount = static_cast<uint32_t>(count);
             sub.materialHandle = INVALID_ASSET_HANDLE;
             sub.materialPath = std::move(materialPath);
+
+            sub.lods.clear();
+            if (hasLods) {
+                int32_t lodCount = 0;
+                ar >> lodCount;
+                if (lodCount < 0 || lodCount > 64)
+                    return false;
+                sub.lods.resize(static_cast<size_t>(lodCount));
+                for (auto& lod : sub.lods) {
+                    int32_t lodFirst = 0, lodIndices = 0;
+                    ar >> lodFirst >> lodIndices >> lod.errorWorld;
+                    lod.firstIndex = static_cast<uint32_t>(lodFirst);
+                    lod.indexCount = static_cast<uint32_t>(lodIndices);
+                }
+            }
         }
 
         return true;
@@ -878,18 +1143,59 @@ namespace ve {
         return true;
     }
 
-    Ref<StaticMeshResource> StaticMeshImporter::loadFromAsset(const std::string& filePath) {
-        BinaryArchive ar(filePath, ArchiveMode::read);
-        if (!ar.isGood()) {
-            VE_CORE_ERROR_PRINT("loadFromAsset: cannot open %s", filePath.c_str());
-            return nullptr;
+    // Rewrite an upgraded asset in place. Temp file plus rename, so an interrupted
+    // write cannot leave a truncated mesh behind.
+    static bool writeAssetAtomically(const StaticMeshResource& resource,
+                                     const std::string& filePath) {
+        const std::string tempPath = filePath + ".lodtmp";
+        {
+            BinaryArchive ar(tempPath, ArchiveMode::write);
+            if (!ar.isGood())
+                return false;
+            resource.serialize(ar);
+            ar.flush();
         }
 
-        auto resource = CreateRef<StaticMeshResource>();
-        if (!resource->deserialize(ar) || !ar.isGood() || resource->vertexBuffer.empty()) {
-            VE_CORE_ERROR_PRINT("loadFromAsset: invalid mesh asset %s", filePath.c_str());
-            return nullptr;
+        std::error_code ec;
+        std::filesystem::rename(tempPath, filePath, ec);
+        if (ec) {
+            std::filesystem::remove(tempPath, ec);
+            return false;
         }
+        return true;
+    }
+
+    Ref<StaticMeshResource> StaticMeshImporter::loadFromAsset(const std::string& filePath) {
+        auto resource = CreateRef<StaticMeshResource>();
+        {
+            BinaryArchive ar(filePath, ArchiveMode::read);
+            if (!ar.isGood()) {
+                VE_CORE_ERROR_PRINT("loadFromAsset: cannot open %s", filePath.c_str());
+                return nullptr;
+            }
+            if (!resource->deserialize(ar) || !ar.isGood() || resource->vertexBuffer.empty()) {
+                VE_CORE_ERROR_PRINT("loadFromAsset: invalid mesh asset %s", filePath.c_str());
+                return nullptr;
+            }
+        }
+
+        // Assets baked before the LOD ladder existed -- older importer output, and
+        // content written by external tools -- get their ladder here, from the data
+        // already in the file. Loose assets are written back so the work happens
+        // once; a packed asset stays read-only and re-bakes on every load.
+        bool needsLods = !resource->subMeshes.empty();
+        for (const auto& sub : resource->subMeshes) {
+            if (sub.lods.size() > 1) {
+                needsLods = false;
+                break;
+            }
+        }
+        if (needsLods) {
+            StaticMeshImporter::rebake(*resource);
+            if (!vfs::isArchived(filePath) && writeAssetAtomically(*resource, filePath))
+                VE_CORE_INFO_PRINT("Rebuilt %s (weld, tangents, LOD ladder)", filePath.c_str());
+        }
+
         return resource;
     }
 

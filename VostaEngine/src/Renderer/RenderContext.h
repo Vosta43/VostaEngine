@@ -5,6 +5,7 @@
 #include "StaticMesh.h"
 #include "Core/AssetHandle.h"
 #include "Core/Types.h"
+#include "Culling.h"
 #include "Light.h"
 #include "Atmosphere.h"
 #include "Clouds.h"
@@ -31,6 +32,9 @@ namespace ve {
 		enum : uint32_t {
 			Default     = 1u << 0,
 			Transparent = 1u << 1,
+			// Water sheets: drawn by their own pass into the lit HDR image, so the
+			// opaque mesh pass must not pick them up.
+			Water       = 1u << 2,
 			All         = 0xFFFFFFFFu
 		};
 	}
@@ -137,11 +141,29 @@ namespace ve {
 		// graph's live preview). When set, the passes draw this instead of
 		// resolving meshHandle, so previews never register a temporary asset.
 		Ref<StaticMesh> transientMesh;
+		// A material with no ResourceManager handle (e.g. a terrain tile's
+		// per-instance view). Preferred over materialHandle when set, so a runtime
+		// view never needs a synthetic path key.
+		Ref<Material> transientMaterial;
 
 		uint32_t startIndex = 0;
 		uint32_t indexCount = 0;
+		// Baked LOD level these indices came from (0 when no ladder). The mesh
+		// pass uploads it so the LOD coloration debug view can tint per draw.
+		uint32_t lod = 0;
 
 		uint32_t renderLayer = RenderLayer::Default;
+
+		// Render-space bounds, filled once per frame by SceneRenderer. Passes skip
+		// commands outside their own view; boundsValid false always draws.
+		glm::vec3 boundsCenter{ 0.0f };
+		glm::vec3 boundsExtent{ 0.0f };
+		bool      boundsValid = false;
+
+		// False for surfaces that must not enter the shadow cascades (a water
+		// sheet: casting a shadow from a flat displaced plane is wrong, and the
+		// cascade fit would treat it as a landmark).
+		bool castsShadow = true;
 	};
 
 	struct DrawLightCommand {
@@ -180,6 +202,13 @@ namespace ve {
 		uint32_t renderLayer = RenderLayer::Transparent;
 	};
 
+	// One endpoint of a debug line segment. Positions are already in render space
+	// (placed on the planet and rebased against renderOrigin).
+	struct DebugLineVertex {
+		glm::vec3 position{ 0.0f };
+		glm::vec3 color{ 1.0f };
+	};
+
 	struct RenderContext {
 
 		// Chart -> sphere mapping every placed position goes through this frame
@@ -207,6 +236,10 @@ namespace ve {
 		// View matrix mapping RENDER space (authoritative world minus renderOrigin).
 		glm::mat4 viewMatrix = glm::mat4(1.0f);
 		glm::mat4 projMatrix = glm::mat4(1.0f);
+		// Main view's culling volume, from the non-jittered view-projection. Off for
+		// renderers that are not the main view (thumbnails), so they keep drawing all.
+		Frustum viewFrustum;
+		bool    cullEnabled = false;
 		// The previous frame's jittered view-projection (from Camera::endFrame),
 		// used by the TAA pass to reproject history. Zero until the first
 		// endFrame() runs.
@@ -237,6 +270,19 @@ namespace ve {
 		std::vector<DrawLightCommand> drawLightCommands;
 		std::vector<DrawSpriteCommand> drawSpriteCommands;
 		std::vector<DrawParticleCommand> drawParticleCommands;
+		// Soft-body node/beam wireframe, drawn by the gated "debugLines" pass.
+		std::vector<DebugLineVertex> debugLines;
+		bool softBodyDebug = false;
+
+		// Written by the main view's mesh pass: how many commands that pass looked
+		// at and how many survived the frustum test.
+		uint32_t meshCullTested = 0;
+		uint32_t meshCullDrawn  = 0;
+
+		// Static-mesh entities that drew at each baked LOD level this frame, filled
+		// by SceneRenderer's LOD selection.
+		static constexpr int kMeshLodLevels = 4;
+		uint32_t meshLodCounts[kMeshLodLevels] = {};
 
 		float deltaTime;
 		float totalTime;
@@ -316,6 +362,12 @@ namespace ve {
 	// Debug: rasterize meshes as wireframe lines instead of filled triangles.
 	// Only the GBuffer pass reads it; all full-screen passes are unaffected.
 	bool wireframe = false;
+
+	// Debug: shade each mesh draw as a flat colour by its LOD level instead of
+	// its material (0 = off, 1 = coloration). Written to the GBuffer's emissive
+	// attachment so the deferred lighting shows it unlit; shaders without the
+	// u_Lod/u_LodDebug uniforms ignore it.
+	int lodDebug = 0;
 
 	// Kill switch for temporal anti-aliasing: gates the TAA pass (via the "taa"
 	// condition provider) and the camera's subpixel jitter, which exists only to

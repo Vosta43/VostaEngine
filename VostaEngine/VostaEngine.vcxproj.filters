@@ -102,6 +102,9 @@
     <ClCompile Include="src\Gui\Vellum\Widgets\NineGridImage.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\Gui\Vellum\Widgets\PanPanel.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\Gui\Vellum\Widgets\ScrollPanel.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -414,6 +417,15 @@
     <ClCompile Include="src\Physics\PhysicsWorld.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\Physics\SoftBodyCollisionAsset.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Physics\SoftBodySystem.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Physics\VehicleSystem.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\Scene\EntityRegistry.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -466,6 +478,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Renderer\StaticMesh.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Renderer\SoftBodySkin.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Asset\AssetAuthoring.cpp">
@@ -523,6 +538,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Renderer\MaterialInstance.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Renderer\WaterMaterial.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Renderer\RenderPass\RenderPassBase.cpp">
@@ -622,6 +640,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Renderer\RenderPass\RVTDebugPass.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Renderer\RenderPass\DebugLinesPass.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Renderer\RuntimeVirtualTexture.cpp">
@@ -855,6 +876,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Gui\Vellum\Widgets\NineGridImage.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Gui\Vellum\Widgets\PanPanel.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Gui\Vellum\Widgets\ScrollPanel.h">
@@ -1187,6 +1211,9 @@
     <ClInclude Include="src\Renderer\StaticMesh.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\Renderer\SoftBodySkin.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="src\Asset\Utils.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -1230,6 +1257,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Renderer\RenderPass\RVTDebugPass.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Renderer\RenderPass\DebugLinesPass.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Renderer\RuntimeVirtualTexture.h">
@@ -1290,6 +1320,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Renderer\MaterialInstance.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Renderer\WaterMaterial.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Renderer\SceneRenderer.h">
@@ -1527,6 +1560,15 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Physics\PhysicsWorld.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Physics\SoftBodyCollisionAsset.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Physics\SoftBodySystem.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Physics\VehicleSystem.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Network\BitReader.h">

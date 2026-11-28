@@ -66,11 +66,13 @@ private:
     bool  m_groundGrid = false;
     bool  m_cameraBoost = false;
     bool  m_taa = true;
+    bool  m_frustumCulling = true;
     bool  m_showGlobe = false;
     bool  m_vsync = false;
     int   m_rvtDebug = 0;
+    int   m_lodDebug = 0;
     // Play asks for playerCount() worlds: 0 -> offline, 1..3 -> 2..4 players.
-    int   m_players = 1;
+    int   m_players = 0;
     // Resource residency budget in MB (0 = eviction off).
     int   m_resourceBudgetMB = 1024;
 };

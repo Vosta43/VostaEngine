@@ -1,5 +1,6 @@
 #include "vepch.h"
 #include "ShadowPass.h"
+#include "Renderer/Culling.h"
 #include "Renderer/RenderCommand.h"
 #include "Core/ResourceManager.h"
 #include "Renderer/StaticMesh.h"
@@ -30,7 +31,19 @@ namespace ve {
 		m_shader->bind();
 		m_shader->setMat4("u_ShadowVP", ctx.shadowLightVP[m_cascade]);
 
+		// Cull by the cascade's own view: casters behind the camera still matter.
+		const Frustum lightFrustum = makeFrustum(ctx.shadowLightVP[m_cascade]);
+
 		for (const auto& cmd : ctx.drawMeshCommands) {
+			// A surface that opted out (a water sheet) must not be baked in: the
+			// cascade runs before the geometry pass, so there is nothing to test it
+			// against later.
+			if (!cmd.castsShadow) continue;
+
+			if (ctx.cullEnabled && cmd.boundsValid &&
+				!intersects(lightFrustum, cmd.boundsCenter, cmd.boundsExtent))
+				continue;
+
 			auto mesh = cmd.transientMesh;
 			if (!mesh) mesh = ResourceManager::get<StaticMesh>(cmd.meshHandle);
 			if (!mesh) continue;

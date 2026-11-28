@@ -185,6 +185,7 @@ namespace ve {
 			p.target = el.getString("target");
 			p.shader = el.getString("shader");
 			p.index = el.getInt("index", -1);
+			p.depthFrom = el.getString("depthFrom");
 
 			const size_t nIn = el.arraySize("inputs");
 			p.inputs.reserve(nIn);
@@ -343,6 +344,7 @@ namespace ve {
 			{ "postprocess",       "VostaEngine/resources/shaders/postprocess.glsl" },
 			{ "screen",            "VostaEngine/resources/shaders/screen.glsl" },
 			{ "rvt_debug",         "VostaEngine/resources/shaders/rvt_debug.glsl" },
+			{ "debug_lines",       "VostaEngine/resources/shaders/debug_lines.glsl" },
 		};
 
 		auto color = [](int slot, TextureInternalFormat fmt) {
@@ -544,6 +546,17 @@ namespace ve {
 		particles.hasDraw = true;
 		particles.draw.layerMask = 2u;   // RenderLayer::Transparent
 
+		// Soft-body wireframe: an overlay over the presented image with depth test
+		// off, so it needs no gbuffer depth. Gated on a body requesting it.
+		PassDef softBodyDebug = pass("softBodyDebug", "debugLines", "@output", "debug_lines");
+		softBodyDebug.when.provider = "softBodyDebug";
+		softBodyDebug.hasCondition = true;
+		frameViewport(softBodyDebug);
+		softBodyDebug.hasState = true;
+		softBodyDebug.state.blend = false;
+		softBodyDebug.state.depthTest = false;
+		softBodyDebug.state.depthWrite = false;
+
 		// Bake inspector: overwrites the presented image while the RVT debug view
 		// is on. Gated, so it costs nothing otherwise. Stays last so it covers the
 		// overlays above.
@@ -552,7 +565,7 @@ namespace ve {
 		rvtDebug.hasCondition = true;
 
 		c.passes = { rvtBake, gbuffer, globe, cloud, cloudTaa, volumetric, hdr, taa,
-		             post, present, skybox, sprites, particles, rvtDebug };
+		             post, present, skybox, sprites, particles, softBodyDebug, rvtDebug };
 		return c;
 	}
 

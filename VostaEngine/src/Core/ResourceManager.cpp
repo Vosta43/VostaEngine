@@ -13,6 +13,7 @@
 #include "Gui/Hud/HudAsset.h"
 #include "Particle/ParticleAsset.h"
 #include "Audio/SoundAsset.h"
+#include "Physics/SoftBodyCollisionAsset.h"
 
 
 namespace ve {
@@ -142,6 +143,7 @@ namespace ve {
     VE_DEFINE_RESOURCE_STORAGE(HudAsset)
     VE_DEFINE_RESOURCE_STORAGE(ParticleAsset)
     VE_DEFINE_RESOURCE_STORAGE(SoundAsset)
+    VE_DEFINE_RESOURCE_STORAGE(SoftBodyCollisionAsset)
 
     template VE_API AssetHandle ResourceManager::requestAsync<Texture2D>(const std::string&);
     template VE_API AssetHandle ResourceManager::requestAsync<StaticMesh>(const std::string&);

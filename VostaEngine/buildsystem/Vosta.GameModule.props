@@ -56,7 +56,10 @@
            and double, so the header-only engine code compiled into this DLL
            would otherwise disagree with the engine on every world-space type. -->
       <PreprocessorDefinitions>VE_LARGE_WORLD_COORDINATES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <!-- /bigobj: a module's TU includes the whole umbrella header, and the
+           component header is past the default 65535-section limit (C1128) now
+           that it carries the soft-body types. The engine builds with it too. -->
+      <AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(VostaEngineRoot)lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>

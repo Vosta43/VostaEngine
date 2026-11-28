@@ -21,6 +21,11 @@ namespace ve {
     }
 
     Ref<StaticMesh> StaticMesh::upload(Ref<StaticMeshResource> staticMeshResource) {
+        return upload(std::move(staticMeshResource), BufferUsage::Static);
+    }
+
+    Ref<StaticMesh> StaticMesh::upload(Ref<StaticMeshResource> staticMeshResource,
+                                       BufferUsage usage) {
         if (!staticMeshResource || staticMeshResource->vertexBuffer.empty()) {
             return nullptr;
         }
@@ -29,7 +34,7 @@ namespace ve {
                 sub.materialHandle = ResourceManager::store<Material>(sub.materialPath);
             }
         }
-        return CreateRef<OpenGLStaticMesh>(std::move(staticMeshResource));
+        return CreateRef<OpenGLStaticMesh>(std::move(staticMeshResource), usage);
     }
 
     Ref<StaticMesh> StaticMesh::createPlaceholder() {
@@ -55,5 +60,10 @@ namespace ve {
 
     Ref<StaticMesh> StaticMesh::create(const Ref<StaticMeshResource>& staticMeshResource) {
         return upload(staticMeshResource);
+    }
+
+    Ref<StaticMesh> StaticMesh::create(const Ref<StaticMeshResource>& staticMeshResource,
+                                       BufferUsage usage) {
+        return upload(staticMeshResource, usage);
     }
 }

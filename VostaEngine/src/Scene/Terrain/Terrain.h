@@ -15,6 +15,7 @@ namespace ve {
 	// Forward-declared: Components.h includes this header for its VECOMPONENTINIT
 	// hook, so including Scene.h here would close the cycle.
 	class Scene;
+	class Material;
 
 	// Scene-scoped terrain service (ULandscapeSubsystem). Stateless: the shared
 	// parameters, tile set and painted weights all live in the scene, so a handle
@@ -108,8 +109,9 @@ namespace ve {
 		// Upload the tile's CPU weight data to its control-map texture if it changed.
 		bool flushWeightMap();
 		// Build (or rebase) the per-instance material view carrying this tile's control
-		// map. worldOrigin is the tile's world-space XZ placement.
-		AssetHandle ensureMaterialInstance(const glm::vec2& worldOrigin);
+		// map. worldOrigin is the tile's world-space XZ placement. Null when the tile
+		// has no usable base material.
+		Ref<Material> ensureMaterialInstance(const glm::vec2& worldOrigin);
 
 		// Add layerIndex's weight (1..layerCap-1) inside a radial brush centred on a
 		// terrain-local XZ, clamping to 0..1. Negative strength erases.

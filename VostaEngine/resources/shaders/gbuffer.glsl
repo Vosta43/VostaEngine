@@ -92,6 +92,18 @@ uniform vec3 u_EmissiveColor;
 uniform int u_UseEmissiveMap;   // 1 = modulate map by color, 0 = color only
 
 // ============================================================================
+// LOD coloration debug view (RenderContext::lodDebug)
+// ============================================================================
+uniform int u_Lod;       // baked LOD level this draw indexed
+uniform int u_LodDebug;  // 1 = flat colour by LOD, 0 = normal material shading
+
+const vec3 kLodColors[4] = vec3[4](
+    vec3(0.0, 1.0, 0.0),   // LOD0 green
+    vec3(1.0, 0.0, 0.0),   // LOD1 red
+    vec3(0.0, 1.0, 1.0),   // LOD2 cyan
+    vec3(1.0, 1.0, 0.0));  // LOD3 yellow
+
+// ============================================================================
 // GBuffer outputs (Multiple Render Targets)
 // ============================================================================
 layout(location = 0) out vec4 o_Albedo;      // RT0: Diffuse color (RGB)
@@ -132,6 +144,21 @@ vec3 getNormalFromMap(vec2 texCoord, vec3 normal, vec3 tangent, vec3 bitangent)
 // ============================================================================
 void main()
 {
+    // ========================================================================
+    // Debug view: skip the material entirely and paint the LOD level. The colour
+    // goes to the emissive attachment, which the deferred lighting adds without
+    // shading it, so the level stays readable in shadow. The other attachments
+    // are still inputs to the lighting pass and must be written, so they get
+    // neutral values.
+    // ========================================================================
+    if (u_LodDebug == 1) {
+        o_Albedo   = vec4(0.0, 0.0, 0.0, 1.0);
+        o_Normal   = vec4(0.5, 0.5, 1.0, 1.0);
+        o_Material = vec4(0.0, 1.0, 1.0, 1.0);
+        o_Emissive = vec4(kLodColors[clamp(u_Lod, 0, 3)], 1.0);
+        return;
+    }
+
     // ========================================================================
     // 1. Albedo (diffuse color)
     // ========================================================================

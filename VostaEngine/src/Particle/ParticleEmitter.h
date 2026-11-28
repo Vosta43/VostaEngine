@@ -22,6 +22,12 @@ namespace ve {
 		// particles. False when the asset's compiled structure no longer matches.
 		bool applyParams(const EmitterAsset& asset);
 
+		// Restarts the spawn random sequence at `seed`. A one-shot effect can give each
+		// burst its own seed so repeated emissions do not replay the same offsets,
+		// speeds and lifetimes. An instance that never calls this keeps the fixed
+		// initial state, so a replay stays deterministic.
+		void setRandomSeed(uint64_t seed);
+
 		bool ready() const { return m_compiled != nullptr; }
 		const ParticleDataSet& renderDataSet() const { return m_particles[m_cur]; }
 
