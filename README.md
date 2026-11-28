@@ -5,7 +5,8 @@
 
 A modern C++20 game engine built around deferred PBR rendering, a data-driven
 render pipeline, node-based material, noise and geometry graphs, quad-tree
-terrain, and a physically-based atmosphere with volumetric clouds. Games are
+terrain, a physically-based atmosphere with volumetric clouds, and XPBD
+soft-body vehicles with Gerstner water. Games are
 written as C++ gameplay modules loaded at runtime, with server-authoritative
 multiplayer and a multi-world Play-in-Editor. It ships with a Dear ImGui editor
 whose scene can be scripted by AI agents over MCP.
@@ -23,6 +24,13 @@ whose scene can be scripted by AI agents over MCP.
   and particles, each driven by the same pass descriptor
 - **Render layers** — a bitmask authored per renderer, matched by a pass's
   `draw` block
+- **Baked LODs** — per-submesh discrete LOD ladders simplified with
+  meshoptimizer (locked sub-mesh borders, per-level error caps) on meshes that
+  are welded and re-tangented at import; screen-space level selection with
+  per-entity hysteresis and an authored LOD bias, plus a toolbar readout and a
+  per-level coloration debug view
+- **Frustum culling** — per-draw bounds tested in the mesh pass and in each
+  shadow cascade against its own non-jittered view
 - **Shadow mapping** — cascaded directional shadows
 - **IBL-based PBR** — precomputed specular prefilter and diffuse irradiance (IBL baker)
 - **Physically-based atmosphere** — CPU-baked transmittance / multi-scatter LUTs,
@@ -31,6 +39,10 @@ whose scene can be scripted by AI agents over MCP.
   weather-map driven coverage and density
 - **Runtime virtual textures** — paged RVT for terrain layer blending and the
   planet globe
+- **Water** — Gerstner wave sheets with analytic normals, waves derived from
+  wavelength / steepness / wind under the deep-water dispersion relation, drawn
+  by a transparent pass that reads the scene depth (`depthFrom`) and casts no
+  shadow
 - **Planet-scale geometry** — cube-sphere tiles that place the flat terrain
   chart onto a sphere
 - **Space background** — procedural cube-sphere star field with per-star
@@ -60,7 +72,14 @@ whose scene can be scripted by AI agents over MCP.
   RPCs. The editor's Play session runs a listen server plus clients (2–4
   players) in one process.
 - **Physics** — Jolt rigid bodies stepped with the scene in play mode, with
-  transforms written back to the ECS
+  transforms written back to the ECS; terrain tiles are height-field colliders
+  and the world exposes a raycast
+- **Soft-body vehicles** — a BeamNG-style XPBD beam lattice with plastic yield
+  and strain- or force-based fracture per part group; lattice nodes are contact
+  spheres that push rigid bodies back, and the vehicle system rides cylinder
+  wheel bodies on raycast suspension with drive/brake/steer torque and
+  RWD/FWD/AWD layouts. Skinning blends the four nearest nodes, draws name-keyed
+  rigid submeshes untouched, and can bake a reduced deform mesh
 - **Audio** — a miniaudio mixer with sfx / music / UI buses, voices, a 3D
   listener, and WAV / FLAC / MP3 / OGG decoding
 - **HUD** — asset-defined widget trees drawn through Vellum, ticked by a scene
@@ -111,7 +130,9 @@ whose scene can be scripted by AI agents over MCP.
 - **Self-contained exports** — the packager assembles the player, the engine
   runtime and the project's content into a versioned output folder
 - **PAK archives** — content ships as loose files or as a `VEGPAK` archive,
-  optionally encrypted with XChaCha20-Poly1305 chunk sealing
+  optionally encrypted with XChaCha20-Poly1305 chunk sealing under a random
+  per-package key that the packager embeds in a PE section of the shipped
+  engine binary, so one package's key cannot open another
 
 ### Diagnostics
 
@@ -136,6 +157,11 @@ whose scene can be scripted by AI agents over MCP.
   editor, material / noise / geometry graphs, particles, terrain map, texture
   preview, and AI
 - Multi-world Play-in-Editor with tiled viewports and a player-count control
+- Multi-selection shared by the outliner, viewport picking, properties and
+  gizmo, with Ctrl/Shift/box selection, broadcast edits over shared components
+  and a confirmed batch Add Component
+- Soft-body authoring — fit a box lattice to a mesh or bake a lattice from the
+  mesh's own vertex bins, plus deform-mesh and LOD rebakes
 - CJK-capable UI font (Noto Sans SC)
 
 ## Requirements
@@ -251,7 +277,7 @@ VostaEngine/            Core engine library
     Particle/           Module-graph emitters and billboarding
     Asset/              Asset library, mesh / texture import
     Audio/              miniaudio device, decoding, sound assets
-    Physics/            Jolt world wrapper
+    Physics/            Jolt world wrapper, soft-body lattice and vehicles
     Build/              Packager (loose, PAK, encrypted PAK)
     Gui/                Vellum UI library and HUD system
     MCP/                MCP tool layer, LLM client, and agent session

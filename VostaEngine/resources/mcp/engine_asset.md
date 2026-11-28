@@ -311,25 +311,71 @@ sanity-check width/height.
 
 ### 5.2 `staticmesh` — baked mesh
 
-Writer/reader: `Asset/StaticMeshImporter.cpp`. Token: `staticmesh`.
+Writer/reader: `Asset/StaticMeshImporter.cpp`. Token: `staticmesh2` (v1
+`staticmesh` still loads; such a mesh has no LOD ladder and draws LOD0 only).
 
 ```
-string staticmesh
+string staticmesh2
 int32  vertexCount, indexCount, submeshCount
 <raw>  vertexCount * sizeof(Vertex)
-<raw>  indexCount  * sizeof(int)
+<raw>  indexCount  * sizeof(int)     # LOD0 ranges first, then every appended LOD
   repeat submeshCount:
     string name
-    int32  firstIndex, indexCount
-    string materialPath     # "" = unassigned (INVALID_ASSET_HANDLE)
+    int32  firstIndex, indexCount    # LOD0 range
+    string materialPath              # "" = unassigned (INVALID_ASSET_HANDLE)
+    int32  lodCount
+      repeat lodCount:
+        int32 firstIndex, indexCount
+        float errorWorld             # geometric error in mesh units; LOD0 = 0
 ```
 
 `Vertex` is `glm::vec3 position; glm::vec2 uv; glm::vec3 normal; glm::vec3 tangent;`
 = 44 bytes, written as **raw struct memory** (host layout). Material handles
 travel as asset paths and are re-stored through `ResourceManager` on load.
-Negative counts are rejected on read.
+Negative counts are rejected on read; `lodCount` is capped at 64. Every LOD
+range indexes the same vertex buffer (simplification never rewrites vertices),
+so the levels are strictly finest-first. Importer bakes weld on
+(position, uv, normal) and re-derive tangents from the UV gradient before
+building the ladder; `StaticMeshImporter::rebake` repairs files written by an
+older weld that hashed tangents (their ladder comes out empty).
 
-### 5.3 Cube map — no on-disk format
+### 5.3 `softbody_collision` — baked lattice
+
+Writer/reader: `Physics/SoftBodyCollisionAsset.cpp`. Tokens:
+`softbodycollision2` (current) and `softbodycollision1` (no collision surface).
+
+```
+string softbodycollision2
+string sourceMesh                # mesh the lattice was generated from ("" allowed)
+vec3   halfExtents               # generation parameters, informational once baked
+int32  divisions
+float  wheelInset
+int32  nodeCount
+  repeat nodeCount: vec3 position
+int32  beamCount
+  repeat beamCount: int32 a, int32 b
+int32  frameNodes[4]             # centre, +X face, +Y face, -Z face
+int32  wheelCount
+  repeat wheelCount: vec3 hub, int32 nodes[4]
+# v2 surface (absent in v1):
+int32  nodeRadiusCount           # 0 or nodeCount
+  repeat: float
+int32  nodeGroupCount            # 0 or nodeCount
+  repeat: int32
+  repeat beamCount: float strengthScale, int32 group
+int32  groupStrengthCount
+  repeat: float
+int32  triangleCount
+  repeat triangleCount: int32 a, int32 b, int32 c, int32 group
+```
+
+All indices are checked against `nodeCount` on read. A v1 file still loads, but
+with no collision triangles the solver disables soft-body-vs-soft-body contact
+until the lattice is regenerated. The editor's soft-body inspector writes this
+format (`buildBoxLattice` / mesh-derived bake); hand-authoring is possible but
+the box or mesh bake is the supported path.
+
+### 5.4 Cube map — no on-disk format
 
 `TextureCubeMapImporter::serialize` / `deserialize` are **empty stubs** in
 `Asset/TextureImporter.cpp` ("reserve for offline processing pipeline"). A cube

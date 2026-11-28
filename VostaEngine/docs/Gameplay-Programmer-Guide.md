@@ -176,8 +176,15 @@ orbit is a left-multiply about the world origin).
 
 From `Scene/Components.h`: `NameComponent`, `TransformComponent`,
 `CameraComponent`, `LightComponent`, `StaticMeshComponent`, `SkyBoxComponent`,
-`SpriteRendererComponent`, `AtmosphereComponent`, `TerrainSystemComponent`,
-`TerrainComponent`.
+`WaterComponent`, `SpriteRendererComponent`, `AtmosphereComponent`,
+`VolumetricLightComponent`, `SpaceBackgroundComponent`, `ParticleComponent`,
+`AudioSourceComponent`, `HudComponent`, `TerrainSystemComponent`,
+`TerrainComponent`, `RigidBodyComponent`, `SoftBodyComponent`.
+
+A `SoftBodyComponent` is driven by input fields the module writes each frame:
+`throttle` (-1..1), `brake` (0..1) and `steer` (-1..1, positive = right). The
+chassis transform follows the lattice, so gameplay reads the entity's
+`TransformComponent` rather than integrating a pose itself.
 
 ### Custom components
 
@@ -316,6 +323,7 @@ auto* titleFont = ui->font("title", 40.0f);   // null for an unknown name
 | Assets | `Core/ResourceManager.h`, `Core/AssetHandle.h`, `Asset/ImportManager.h`, `Asset/StaticMeshResource.h` | asset handles and importing |
 | Mesh & material | `Renderer/StaticMesh.h`, `Renderer/Material.h` | mesh and material types |
 | Rendering | `Renderer/Camera.h`, `Renderer/SceneView.h`, `Renderer/RenderPipeline.h`, `Renderer/SceneRenderer.h`, `Renderer/Renderer*.h`, `Renderer/Shader.h`, `Renderer/FrameBuffer.h` | cameras, the view/pipeline, low-level commands |
+| Physics | `Physics/PhysicsWorld.h` | the Jolt world: bodies, velocities, teleport, raycasts (soft-body and vehicle solvers run inside it) |
 | UI | `Gui/Gui.h`, `Gui/Vellum/*` | ImGui (`Gui`), the Vellum widgets, and named fonts (`Font`, `FontManager`) |
 | MCP | `MCP/*.h` | tool/command registry, LLM client, agent session |
 
