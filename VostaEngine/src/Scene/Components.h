@@ -292,9 +292,11 @@ namespace ve {
 		VEPROPERTY(WaterComponent, glm::vec2, size, "Size (m)", "type=drag,minValue=0.1,speed=1")
 		glm::vec2 size{ 50.0f, 50.0f };
 
-		// Grid resolution. The shortest expressible wavelength is a few cells wide.
+		// Grid resolution. The shortest expressible wavelength is a few cells wide;
+		// golden-ratio falloff reaches short wavelengths fast, so this is kept high
+		// enough that the smallest geometric wave still spans several cells.
 		VEPROPERTY(WaterComponent, int, subdivisions, "Subdivisions", "type=drag,minValue=2,maxValue=512,format=%.0f")
-		int subdivisions = 64;
+		int subdivisions = 128;
 
 		// Wavelength of the dominant wave (m). The rest fall off geometrically.
 		VEPROPERTY(WaterComponent, float, waveLength, "Wave Length (m)", "type=drag,minValue=0.1,speed=0.1")
@@ -318,11 +320,24 @@ namespace ve {
 		VEPROPERTY(WaterComponent, float, windSpeed, "Wind Speed", "type=drag,minValue=0,maxValue=8,speed=0.01")
 		float windSpeed = 1.0f;
 
-		VEPROPERTY(WaterComponent, glm::vec3, color, "Water Color", "type=drag")
-		glm::vec3 color{ 0.12f, 0.42f, 0.48f };
+		// Optics: the body colour is a Beer-Lambert mix between what a thin path
+		// shows (bottom) and what a long path saturates to (scattered deep water).
+		VEPROPERTY(WaterComponent, glm::vec3, shallowColor, "Shallow Color", "type=drag")
+		glm::vec3 shallowColor{ 0.12f, 0.45f, 0.48f };
 
-		VEPROPERTY(WaterComponent, float, opacity, "Opacity", "type=drag,minValue=0,maxValue=1,speed=0.01")
-		float opacity = 0.65f;
+		VEPROPERTY(WaterComponent, glm::vec3, deepColor, "Deep Color", "type=drag")
+		glm::vec3 deepColor{ 0.01f, 0.07f, 0.14f };
+
+		// Extinction in 1/m: how fast the body colour saturates with thickness.
+		VEPROPERTY(WaterComponent, float, clarity, "Clarity (1/m)", "type=drag,minValue=0.001,speed=0.01")
+		float clarity = 0.35f;
+
+		// Soft shore band: opacity fades to zero over this many metres of thickness.
+		VEPROPERTY(WaterComponent, float, depthFade, "Depth Fade (m)", "type=drag,minValue=0.01,speed=0.05")
+		float depthFade = 0.75f;
+
+		VEPROPERTY(WaterComponent, float, baseOpacity, "Base Opacity", "type=drag,minValue=0,maxValue=1,speed=0.01")
+		float baseOpacity = 0.65f;
 
 		// Runtime-only, built on the render path and never serialized. The wave
 		// material is not cached here: an entity duplicate would share it and the
@@ -339,8 +354,11 @@ namespace ve {
 			w.set("waveCount", waveCount);
 			w.set("windDirection", windDirection);
 			w.set("windSpeed", windSpeed);
-			w.set("color", color);
-			w.set("opacity", opacity);
+			w.set("shallowColor", shallowColor);
+			w.set("deepColor", deepColor);
+			w.set("clarity", clarity);
+			w.set("depthFade", depthFade);
+			w.set("baseOpacity", baseOpacity);
 		}
 
 		void deserialize(const JsonReader& r) {
@@ -352,8 +370,11 @@ namespace ve {
 			waveCount = r.getInt("waveCount", waveCount);
 			windDirection = r.getFloat("windDirection", windDirection);
 			windSpeed = r.getFloat("windSpeed", windSpeed);
-			color = r.getVec3("color", color);
-			opacity = r.getFloat("opacity", opacity);
+			shallowColor = r.getVec3("shallowColor", shallowColor);
+			deepColor = r.getVec3("deepColor", deepColor);
+			clarity = r.getFloat("clarity", clarity);
+			depthFade = r.getFloat("depthFade", depthFade);
+			baseOpacity = r.getFloat("baseOpacity", baseOpacity);
 
 			// Force the grid to be rebuilt: this instance never had one.
 			builtSubdivisions = -1;

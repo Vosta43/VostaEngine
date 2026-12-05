@@ -39,7 +39,9 @@ namespace ve {
 	class VE_API WaterMaterial : public Material {
 	public:
 		void setWaves(std::vector<WaterWave> waves);
-		void setSurface(const glm::vec2& size, const glm::vec3& color, float opacity);
+		void setSurface(const glm::vec2& size,
+		                const glm::vec3& shallowColor, const glm::vec3& deepColor,
+		                float clarity, float depthFade, float baseOpacity);
 
 		Ref<Shader> getShader() override;
 		void fillBindings(MaterialBindingSet& out) const override;
@@ -53,8 +55,11 @@ namespace ve {
 	private:
 		std::vector<WaterWave> m_waves;
 		glm::vec2 m_size{ 50.0f, 50.0f };
-		glm::vec3 m_color{ 0.12f, 0.42f, 0.48f };
-		float     m_opacity = 0.65f;
+		glm::vec3 m_shallowColor{ 0.12f, 0.45f, 0.48f };
+		glm::vec3 m_deepColor{ 0.01f, 0.07f, 0.14f };
+		float     m_clarity = 0.35f;
+		float     m_depthFade = 0.75f;
+		float     m_baseOpacity = 0.65f;
 	};
 
 }

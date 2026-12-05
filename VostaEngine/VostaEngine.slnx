@@ -1,7 +1,6 @@
 <Solution>
   <Configurations>
     <Platform Name="x64" />
-    <Platform Name="x86" />
   </Configurations>
   <Project Path="../Imgui/Imgui.vcxproj" Id="f1de6857-ebc8-49c9-bcf7-7b1be5d1beb4" />
   <Project Path="thirdparty/Jolt/Jolt.vcxproj" Id="2a0b7d65-22f6-4a4b-937f-142d57462d89" />

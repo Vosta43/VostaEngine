@@ -48,7 +48,7 @@ namespace ve {
         return m_prefilteredEnvMap;
     }
 
-    Ref<TextureCubeMap> BakeService::getAtmosphereIrradianceMap(
+    Ref<TextureCubeMap> BakeService::ensureAtmosphereSky(
         const AtmosphereParams& params,
         const SpaceBackgroundParams* space,
         const Ref<Texture2D>& transmittance,
@@ -59,7 +59,7 @@ namespace ve {
 
         // Nothing to bake until the async scattering LUTs have arrived.
         if (!transmittance || !scattering || !mieScattering || !multipleScattering) {
-            return m_atmIrradiance;
+            return m_atmSky;
         }
 
         const glm::vec3 sunDir = glm::normalize(params.sunDirection);
@@ -73,39 +73,85 @@ namespace ve {
             (space && space->enabled) ? space : nullptr;
 
         const bool spaceDirty = activeSpace
-            ? (!m_hasCachedAtmSpace
-               || memcmp(activeSpace, &m_cachedAtmSpaceParams, sizeof(SpaceBackgroundParams)) != 0)
-            : m_hasCachedAtmSpace;
+            ? (!m_hasCachedAtmSkySpace
+               || memcmp(activeSpace, &m_cachedAtmSkySpace, sizeof(SpaceBackgroundParams)) != 0)
+            : m_hasCachedAtmSkySpace;
 
         constexpr float kSunCosEpsilon = 0.9999619f;  // ~0.5 degrees
-        bool dirty = !m_hasCachedAtmIrradiance
-            || memcmp(&key, &m_cachedAtmIrradianceParams, sizeof(AtmosphereParams)) != 0
-            || glm::dot(sunDir, m_cachedAtmIrradianceSunDir) < kSunCosEpsilon
+        bool dirty = !m_hasCachedAtmSky
+            || memcmp(&key, &m_cachedAtmSkyParams, sizeof(AtmosphereParams)) != 0
+            || glm::dot(sunDir, m_cachedAtmSkySunDir) < kSunCosEpsilon
             || spaceDirty;
-        if (!dirty) return m_atmIrradiance;
+        if (!dirty) return m_atmSky;
 
+        // 128 px per face gives the specular prefilter a horizon crisp enough to
+        // read on water; the sky is smooth, so the diffuse convolution that shares
+        // this cubemap costs the same either way.
         Ref<TextureCubeMap> sky = AtmosphereSkyBaker::bakeSkyCubemap(
             params, transmittance, scattering, mieScattering, multipleScattering,
-            activeSpace, cameraPlanetRel);
+            activeSpace, cameraPlanetRel, 128);
+        if (!sky) return m_atmSky;
+
+        m_atmSky = sky;
+        m_cachedAtmSkyParams = key;
+        m_cachedAtmSkySunDir = sunDir;
+        m_hasCachedAtmSky = true;
+        if (activeSpace) {
+            m_cachedAtmSkySpace = *activeSpace;
+            m_hasCachedAtmSkySpace = true;
+        } else {
+            m_hasCachedAtmSkySpace = false;
+        }
+        return m_atmSky;
+    }
+
+    Ref<TextureCubeMap> BakeService::getAtmosphereIrradianceMap(
+        const AtmosphereParams& params,
+        const SpaceBackgroundParams* space,
+        const Ref<Texture2D>& transmittance,
+        const Ref<Texture3D>& scattering,
+        const Ref<Texture3D>& mieScattering,
+        const Ref<Texture3D>& multipleScattering,
+        const glm::vec3& cameraPlanetRel) {
+
+        Ref<TextureCubeMap> sky = ensureAtmosphereSky(
+            params, space, transmittance, scattering, mieScattering, multipleScattering, cameraPlanetRel);
         if (!sky) return m_atmIrradiance;
+        if (sky == m_irradianceSourceSky && m_atmIrradiance) return m_atmIrradiance;
 
         Ref<TextureCubeMap> irradiance = IBLBaker::bakeIrradianceMap(sky);
         if (!irradiance) return m_atmIrradiance;
 
         m_atmIrradiance = irradiance;
-        m_cachedAtmIrradianceParams = key;
-        m_cachedAtmIrradianceSunDir = sunDir;
-        m_hasCachedAtmIrradiance = true;
-        if (activeSpace) {
-            m_cachedAtmSpaceParams = *activeSpace;
-            m_hasCachedAtmSpace = true;
-        } else {
-            m_hasCachedAtmSpace = false;
-        }
+        m_irradianceSourceSky = sky;
 
         VE_CORE_SUCCESS_PRINT("BakeService: atmosphere irradiance re-baked%s",
-            activeSpace ? " (with space background)" : "");
+            (space && space->enabled) ? " (with space background)" : "");
         return m_atmIrradiance;
+    }
+
+    Ref<TextureCubeMap> BakeService::getAtmospherePrefilteredEnvMap(
+        const AtmosphereParams& params,
+        const SpaceBackgroundParams* space,
+        const Ref<Texture2D>& transmittance,
+        const Ref<Texture3D>& scattering,
+        const Ref<Texture3D>& mieScattering,
+        const Ref<Texture3D>& multipleScattering,
+        const glm::vec3& cameraPlanetRel) {
+
+        Ref<TextureCubeMap> sky = ensureAtmosphereSky(
+            params, space, transmittance, scattering, mieScattering, multipleScattering, cameraPlanetRel);
+        if (!sky) return m_atmPrefilteredEnv;
+        if (sky == m_prefilteredSourceSky && m_atmPrefilteredEnv) return m_atmPrefilteredEnv;
+
+        Ref<TextureCubeMap> prefiltered = IBLBaker::bakePrefilteredEnvMap(sky);
+        if (!prefiltered) return m_atmPrefilteredEnv;
+
+        m_atmPrefilteredEnv = prefiltered;
+        m_prefilteredSourceSky = sky;
+
+        VE_CORE_SUCCESS_PRINT("%s", "BakeService: atmosphere prefiltered env re-baked");
+        return m_atmPrefilteredEnv;
     }
 
     Ref<TextureCubeMap> BakeService::getSpaceIrradianceMap(const SpaceBackgroundParams& space) {

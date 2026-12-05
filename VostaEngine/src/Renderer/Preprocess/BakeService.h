@@ -61,6 +61,20 @@ namespace ve {
             const Ref<Texture3D>& multipleScattering,
             const glm::vec3& cameraPlanetRel);
 
+        // Specular environment from the analytic atmosphere: the same sky cubemap
+        // the diffuse bake uses, GGX-prefiltered across roughness mips so a glossy
+        // surface reflects a blurred physical sky. Lets a surface reflect the sky
+        // (water, or any material sampling @prefilteredEnv) in a scene that has an
+        // atmosphere but no baked skybox cubemap. Cached like the diffuse bake.
+        Ref<TextureCubeMap> getAtmospherePrefilteredEnvMap(
+            const AtmosphereParams& params,
+            const SpaceBackgroundParams* space,
+            const Ref<Texture2D>& transmittance,
+            const Ref<Texture3D>& scattering,
+            const Ref<Texture3D>& mieScattering,
+            const Ref<Texture3D>& multipleScattering,
+            const glm::vec3& cameraPlanetRel);
+
         // Diffuse ambient from a space background with no atmosphere to carry it:
         // the stars and nebula are baked to a cubemap and convolved, re-baking
         // when the component changes. Without this, a scene that has only a Space
@@ -103,6 +117,18 @@ namespace ve {
         BakeService(const BakeService&) = delete;
         BakeService& operator=(const BakeService&) = delete;
 
+        // Renders (and caches) the analytic atmosphere sky cubemap shared by the
+        // diffuse and specular IBL bakes. Returns the previous sky while the LUTs
+        // are still in flight or on bake failure.
+        Ref<TextureCubeMap> ensureAtmosphereSky(
+            const AtmosphereParams& params,
+            const SpaceBackgroundParams* space,
+            const Ref<Texture2D>& transmittance,
+            const Ref<Texture3D>& scattering,
+            const Ref<Texture3D>& mieScattering,
+            const Ref<Texture3D>& multipleScattering,
+            const glm::vec3& cameraPlanetRel);
+
         TaskHandle<ScatteringLUTData> m_pendingScattering;
         TaskHandle<std::vector<float>> m_pendingMultipleScattering;
         TaskHandle<std::vector<float>> m_pendingCloudNoise;
@@ -115,18 +141,25 @@ namespace ve {
         Ref<TextureCubeMap> m_prefilteredEnvMap;
         Ref<Texture2D> m_brdfLUT;
 
-        Ref<TextureCubeMap> m_atmIrradiance;
-        // sunDirection and exposure are zeroed here so the memcmp dirty test
-        // ignores them: the sun is tracked separately (angle threshold below) and
+        // The analytic atmosphere sky, rendered once and shared by both IBL
+        // bakes: the diffuse irradiance and the specular prefiltered environment.
+        // Re-rendered only when the sun, the atmosphere params or the space
+        // background change; sunDirection and exposure are zeroed in the key
+        // because the sun is tracked separately (angle threshold below) and
         // exposure is not applied by the bake.
-        AtmosphereParams m_cachedAtmIrradianceParams;
-        glm::vec3 m_cachedAtmIrradianceSunDir = glm::vec3(0.0f);
-        bool m_hasCachedAtmIrradiance = false;
+        Ref<TextureCubeMap> m_atmSky;
+        AtmosphereParams m_cachedAtmSkyParams;
+        glm::vec3 m_cachedAtmSkySunDir = glm::vec3(0.0f);
+        bool m_hasCachedAtmSky = false;
+        SpaceBackgroundParams m_cachedAtmSkySpace;
+        bool m_hasCachedAtmSkySpace = false;
 
-        // The space background that was folded into m_atmIrradiance, so editing
-        // it re-bakes the sky.
-        SpaceBackgroundParams m_cachedAtmSpaceParams;
-        bool m_hasCachedAtmSpace = false;
+        // Which convolution each result was last baked from, so a new sky re-runs
+        // the bake while an unchanged sky reuses the cached result.
+        Ref<TextureCubeMap> m_atmIrradiance;
+        Ref<TextureCubeMap> m_irradianceSourceSky;
+        Ref<TextureCubeMap> m_atmPrefilteredEnv;
+        Ref<TextureCubeMap> m_prefilteredSourceSky;
 
         Ref<TextureCubeMap> m_spaceIrradiance;
         SpaceBackgroundParams m_cachedSpaceParams;

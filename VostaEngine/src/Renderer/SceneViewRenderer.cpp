@@ -343,6 +343,20 @@ void SceneViewRenderer::render(Camera& camera, const Ref<RenderPipeline>& pipeli
             ctx.transmittanceTexture, ctx.scatteringTexture,
             ctx.mieScatteringTexture, ctx.multipleScatteringTexture,
             ctx.planetFrame.cameraRelativeToCenter(ctx.cameraPosition));
+
+        // With no skybox the prefiltered environment set above is null, so a
+        // reflection pass (water) would sample an unbound cubemap and read black.
+        // Bake this same analytic sky into a prefiltered cubemap so those
+        // reflections show the physical sky. A scene that also has a skybox keeps
+        // its cubemap (set above), which already reflects the authored sky.
+        if (!cubemap) {
+            ctx.prefilteredEnvMap = BakeService::get().getAtmospherePrefilteredEnvMap(
+                ctx.atmosphere,
+                ctx.hasSpaceBackground ? &ctx.spaceBackground : nullptr,
+                ctx.transmittanceTexture, ctx.scatteringTexture,
+                ctx.mieScatteringTexture, ctx.multipleScatteringTexture,
+                ctx.planetFrame.cameraRelativeToCenter(ctx.cameraPosition));
+        }
     }
     else if (ctx.hasSpaceBackground) {
         ctx.irradianceMap = BakeService::get().getSpaceIrradianceMap(ctx.spaceBackground);

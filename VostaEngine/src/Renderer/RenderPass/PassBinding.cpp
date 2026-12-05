@@ -47,6 +47,9 @@ namespace ve {
 			r.add("@camera.position", [](const Ref<Shader>& s, const std::string& u, const UniformSourceContext& c) {
 				s->setFloat3(u, toRenderSpaceChart(c.ctx->cameraPosition, *c.ctx));
 			});
+			r.add("@camera.invViewProj", [](const Ref<Shader>& s, const std::string& u, const UniformSourceContext& c) {
+				s->setMat4(u, glm::inverse(c.ctx->projMatrix * c.ctx->viewMatrix));
+			});
 			r.add("@world.origin", [](const Ref<Shader>& s, const std::string& u, const UniformSourceContext& c) {
 				s->setFloat3(u, glm::vec3(c.ctx->renderOrigin));
 			});

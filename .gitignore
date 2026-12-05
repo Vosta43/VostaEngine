@@ -25,6 +25,9 @@ obj/
 # ── Vendored third-party binaries (tracked intentionally) ──────────────
 !VostaEngine/thirdparty/premake/premake5.exe
 !VostaEngine/thirdparty/GLFW/lib/glfw3.dll
+# The engine links the prebuilt static libraries (glfw3.lib in VS, glfw3_mt.lib
+# in CMake), so they must ship alongside the headers.
+!VostaEngine/thirdparty/GLFW/lib/*.lib
 
 # ── Visual Studio ───────────────────────────────────────────────────────
 .vs/

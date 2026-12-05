@@ -6,6 +6,7 @@
     { "name": "cloud_taa",         "path": "VostaEngine/resources/shaders/cloud_taa.glsl" },
     { "name": "volumetric_light",  "path": "VostaEngine/resources/shaders/volumetric_light.glsl" },
     { "name": "pbrlighting",       "path": "VostaEngine/resources/shaders/pbrlighting.glsl" },
+    { "name": "water",             "path": "VostaEngine/resources/shaders/water.glsl" },
     { "name": "taa",               "path": "VostaEngine/resources/shaders/taa.glsl" },
     { "name": "postprocess",       "path": "VostaEngine/resources/shaders/postprocess.glsl" },
     { "name": "screen",            "path": "VostaEngine/resources/shaders/screen.glsl" },
@@ -158,11 +159,20 @@
       "depthFrom": "gbuffer",
       "state": { "blend": true, "src": "src_alpha", "dst": "one_minus_src_alpha",
                  "depthTest": true, "depthWrite": false },
+      "inputs": [
+        { "uniform": "u_SceneDepth", "unit": 6, "source": "gbuffer", "depth": true },
+        { "uniform": "u_EnvMap",     "unit": 7, "source": "@prefilteredEnv", "type": "cube" }
+      ],
+      "uniforms": [
+        { "uniform": "u_Roughness", "kind": "Float", "x": 0.12 }
+      ],
       "draw": {
         "layerMask": 4,
         "materialShader": true,
         "uniforms": [
           { "uniform": "u_ViewProj",     "source": "@camera.viewProj" },
+          { "uniform": "u_InvViewProj",  "source": "@camera.invViewProj" },
+          { "uniform": "u_CameraPos",    "source": "@camera.position" },
           { "uniform": "u_Model",        "source": "@mesh.model" },
           { "uniform": "u_Time",         "source": "@time.total" },
           { "uniform": "u_SunDirection", "source": "@sun.direction" }

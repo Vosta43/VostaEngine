@@ -785,6 +785,9 @@
     <ClInclude Include="thirdparty\FastNoiseLite\FastNoiseLite.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Imgui\Imgui.vcxproj">
+      <Project>{f1de6857-ebc8-49c9-bcf7-7b1be5d1beb4}</Project>
+    </ProjectReference>
     <ProjectReference Include="thirdparty\Jolt\Jolt.vcxproj">
       <Project>{2A0B7D65-22F6-4A4B-937F-142D57462D89}</Project>
     </ProjectReference>

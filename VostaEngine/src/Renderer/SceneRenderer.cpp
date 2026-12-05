@@ -334,7 +334,8 @@ namespace ve {
 			material->setWaves(buildWaterWaves(comp.waveLength, comp.amplitude,
 			                                   comp.steepness, comp.waveCount,
 			                                   comp.windDirection, comp.windSpeed));
-			material->setSurface(comp.size, comp.color, comp.opacity);
+			material->setSurface(comp.size, comp.shallowColor, comp.deepColor,
+			                     comp.clarity, comp.depthFade, comp.baseOpacity);
 
 			DrawMeshCommand cmd;
 			cmd.transform = transform.matrixRS();
